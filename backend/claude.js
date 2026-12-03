@@ -44,6 +44,13 @@ export function parseJsonContent(claudeResponse) {
   try {
     return JSON.parse(cleaned);
   } catch {
+    // Häufigster Defekt: typografisch geöffnetes Zitat („…" oder “…") wird mit einem
+    // ASCII-" geschlossen, das den JSON-String vorzeitig beendet (z. B. polnisch „dzięki").
+    // Nur im Fehlerfall: solche Schluss-Anführungszeichen typografisch ersetzen, neu parsen.
+    const repariert = cleaned.replace(/([„“])([^"„“”\n]{0,120})"/g, '$1$2”');
+    if (repariert !== cleaned) {
+      try { return JSON.parse(repariert); } catch { /* fällt durch */ }
+    }
     throw new Error('Claude-Antwort war kein gültiges JSON.');
   }
 }
