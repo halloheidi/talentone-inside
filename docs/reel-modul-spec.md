@@ -142,3 +142,11 @@ Festlegungen des Entwicklungs-Chats und Ergänzungen daraus; sie gelten vor den 
 - **Worttimings:** bei direkter ElevenLabs-Anbindung `text-to-speech/{voice_id}/with-timestamps` nutzen; Whisper nur als Fallback (Fuzzy-Match, gelbe Markierung, kein Abbruch).
 - **Typografie generisch:** Zeilen und Schlüsselwörter kommen aus dem Skript-JSON, nicht hartcodiert wie in `subs.py`.
 - **Verifikation R1:** Bei Wilhelm steht `personen_zustimmung` bei beiden Fotos auf false und `ki_personen_informiert_am` ist leer; der Positivtest braucht vorher die Freigabe im Tool (Mitarbeiter-OK liegt vor) oder läuft mit Tuskulum (`ki_personen_informiert_am` seit 3.11.2026 gesetzt). Negativtest (Sperre + „Person erfinden") mit Klimapartner von der Heidt.
+
+## 9. Sprachvariante PL – Font-Hinweis (30.11.2026, noch nicht gebaut)
+
+- **Permanent Marker hat keine vollständigen polnischen Glyphen.** Vorhanden sind nur ł ó Ł Ó; es fehlen ą ć ę ń ś ź ż (und die Großbuchstaben dazu). Im Render fallen diese Zeichen auf eine Ersatzschrift zurück und sehen sichtbar anders aus (Glyphen-Test vom 30.11.2026 mit „Zażółć gęślą jaźń").
+- **Montserrat ExtraBold ist PL-vollständig** und kann bleiben.
+- **Vor dem ersten PL-Reel** braucht die Schlüsselwort-Ebene einen Ersatz-Font mit vollem Latin-Extended-A-Zeichensatz im Marker-/Pinsel-Stil. Kandidaten (vor Einbau per cmap und Testrender prüfen, Lizenz OFL): Caveat Brush, Kalam Bold, Rock Salt. Alternative: Glyph-Fallback, also Permanent Marker zuerst und nur fehlende Zeichen aus dem Ersatz-Font. Das ergibt aber gemischte Buchstabenformen innerhalb eines Wortes und ist deshalb nicht empfohlen.
+- Die Auswahl muss je Sprache erfolgen (PL → Ersatz-Font, DE → Permanent Marker), an der Stelle, die heute die ASS-Styles erzeugt. Der Font gehört außerdem ins Dockerfile (`/usr/share/fonts/truetype/reel/`).
+- Creatives sind davon nicht betroffen: Strikt/Layout nutzen Anton, Archivo Black und Oswald, alle PL-vollständig.

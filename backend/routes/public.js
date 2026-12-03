@@ -578,8 +578,9 @@ router.get('/review/:token', async (req, res) => {
   // Nur die beim Versand angehakten Creatives/Ad-Copies anzeigen. Die aktuelle
   // Runde hält ihre Auswahl in `review.auswahl` { creative_ids, adcopy_ids }.
   // Alte Runden ohne gespeicherte Auswahl (NULL) zeigen weiterhin ALLE (Fallback).
-  let creativesAnzeige = creatives;
-  let adcopiesAnzeige = adcopies;
+  // Sprachvarianten (PL) sind interne Entwürfe: ohne explizite Auswahl nur DE zeigen.
+  let creativesAnzeige = creatives.filter(c => (c.sprache || 'de') === 'de');
+  let adcopiesAnzeige = adcopies.filter(a => (a.sprache || 'de') === 'de');
   const auswahl = review?.auswahl;
   if (auswahl && typeof auswahl === 'object') {
     if (Array.isArray(auswahl.creative_ids)) {
@@ -2038,10 +2039,11 @@ router.get('/portal/:token', async (req, res) => {
             .select('id, job_id, format, typ, bild_url, bild_ohne_logo_url, adcopy_id, created_at, archiviert')
             .in('job_id', jobIds)
             .neq('archiviert', true)
+            .eq('sprache', 'de') // PL-Sprachvarianten bleiben intern (Entwurf)
             .order('created_at', { ascending: false })
         : { data: [] },
       jobIds.length
-        ? supabase.from('talentone_adcopies').select('*').in('job_id', jobIds)
+        ? supabase.from('talentone_adcopies').select('*').in('job_id', jobIds).eq('sprache', 'de')
         : { data: [] },
       jobIds.length
         ? supabase.from('talentone_funnels').select('*').in('job_id', jobIds).order('created_at', { ascending: false })

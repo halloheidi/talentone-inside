@@ -21,13 +21,14 @@ import { generateOverlays } from '../overlay-renderer.js';
 import { makeTransparent, composeLogoOverlay } from '../logo.js';
 import { UnsupportedImageError } from '../imageops.js';
 import { LAYOUT_VORLAGEN, istLayoutVorlage, buildSlotDefaults, pruefeSlotTexteWarnung, renderLayoutVorlage, renderLayoutLayerBuffer } from '../layout-vorlagen.js';
-import { TEXT_STILE, renderTextOverlay } from '../text-overlay.js';
+import { TEXT_STILE, renderTextOverlay, platziereHook, schaetzeHookBox, boxUeberlappt } from '../text-overlay.js';
 import { getOrCreateFreisteller, freistellerVerfuegbar } from '../bg-removal.js';
 import { blockDefs, catalogKey, defaultPositionen, mergePositionen, transponierePositionen, safeFrac } from '../text-bloecke.js';
 import { pickFillColor, ciRollen, TITLE_SHADOW, fotoDimAlpha } from '../creative-ci.js';
 import { higgsfieldKonfiguriert } from '../higgsfield.js';
 import { erzeugeAnimiertesCreative } from '../animate.js';
 import { identitaet } from '../identitaet.js';
+import { SPRACHEN, istSprache, uebersetzeFelder, liesUndUebersetzeKi, entferneTexteAusBild, laengenWarnungen, findeGesichter, textSchluessel, aufZeilen } from '../sprachvariante.js';
 
 // Lädt den Kunden eines Jobs und wendet die neutrale Identität an, falls die Stelle anonym ist.
 // EINE Quelle für alle Creative-/Overlay-/Prompt-Stellen — so leakt keine echte Kundenidentität
@@ -760,7 +761,7 @@ async function rerenderTextLayer({ existing, job, kunde, targetFormat, overrides
     const base = (await fetchAsBuffer(spec.base_url)).buffer;
     const withText = await renderTextOverlay({
       baseBuffer: base, format: targetFormat, stil: spec.text_stil,
-      hook: spec.hook, accent: spec.accent, overrides,
+      hook: spec.hook, accent: spec.accent, overrides, unten: spec.unten || null,
     });
     let finalBuffer = withText, bildOhneLogoUrl = null;
     if (kunde?.logo_url) {
@@ -842,10 +843,18 @@ router.get('/:id/text-bloecke', async (req, res) => {
       ink: rollen.ink,              // kontrastsichere Textfarbe auf der Füllfarbe
       titleShadow: TITLE_SHADOW,    // dezenter Stellentitel-Schatten (kein Glow)
       dimAlpha,                     // ≤0.10 Vollflächen-Dimmung (meist 0)
-      scrimTop: 0.55,               // Regel 2: oberer Verlauf (obere 35 %)
-      scrimBottom: kind === 'layout' ? 0.72 : 0, // unterer Verlauf nur bei Layout (untere 25 %)
+      // Regel 2: oberer Verlauf (obere 35 %) — nicht beim 'balken'-Stil (trägt eigene Platte)
+      scrimTop: kind === 'strikt' && spec.text_stil === 'balken' ? 0 : 0.55,
+      // unterer Verlauf bei Layout und beim Info-Block unten der Sprachvarianten
+      scrimBottom: kind === 'layout' || (kind === 'strikt' && spec.unten) ? 0.72 : 0,
     },
     dunkel: kind === 'layout', // (bleibt für ältere Clients; Vorschau nutzt jetzt stil)
+    // Sprachvarianten (KI → Strikt-Ebene): Hook-Stil, fester Info-Block unten und
+    // Gesichter-Zonen für den Gesichter-Check in der Vorschau.
+    text_stil: kind === 'strikt' ? (spec.text_stil || 'clean') : null,
+    unten: kind === 'strikt' ? (spec.unten || null) : null,
+    gesichter: kind === 'strikt' ? (spec.gesichter || []) : [],
+    sprache: c.sprache || 'de',
   });
 });
 
@@ -878,11 +887,21 @@ router.patch('/:id/text-positionen', async (req, res) => {
     const { bildUrl, bildOhneLogoUrl } = await rerenderTextLayer({ existing, job, kunde, targetFormat: existing.format, overrides: positionen });
     const patch = { bild_url: bildUrl, text_positionen: positionen };
     if (bildOhneLogoUrl) patch.bild_ohne_logo_url = bildOhneLogoUrl;
+    // Gesichter-Check (Sprachvarianten mit erkannten Gesichtern): manuelle Lage wird
+    // gespeichert wie gewünscht, aber eine Überdeckung wird gemeldet.
+    let warnung = null;
+    const sp = existing.render_spec;
+    if (sp?.kind === 'strikt' && (sp.gesichter || []).length) {
+      const pos = mergePositionen('strikt', null, existing.format, positionen).hook;
+      const box = schaetzeHookBox({ format: existing.format, hook: sp.hook, stil: sp.text_stil, pos });
+      warnung = sp.gesichter.some(g => boxUeberlappt(box, g)) ? 'Der Hook überdeckt vermutlich ein Gesicht.' : null;
+      patch.render_spec = { ...sp, hook_warnung: warnung, hook_verschoben: false };
+    }
     const { data: updated, error } = await supabase.from('talentone_creatives').update(patch).eq('id', existing.id).select().single();
     if (error) return res.status(500).json({ error: error.message });
     if (oldUrl && oldUrl !== bildUrl) await deleteFromStorage(oldUrl);
     if (bildOhneLogoUrl && oldRaw && oldRaw !== bildOhneLogoUrl) await deleteFromStorage(oldRaw);
-    res.json({ creative: updated });
+    res.json({ creative: updated, warnung });
   } catch (err) {
     console.error('[text-positionen]', err.message);
     res.status(err.status || 500).json({ error: err.message });
@@ -1527,6 +1546,315 @@ router.post('/:id/edit-apply', async (req, res) => {
 
   console.log(`[edit-apply] job ${original.job_id.slice(0,8)}: gezielte Änderung als neue Version ${created.id.slice(0,8)}.`);
   res.status(201).json({ creative: created });
+});
+
+/* ═══════════════ Sprachvariante (PL, erweiterbar) ═══════════════
+   „Übersetzen nach …" erzeugt zu jedem aktiven DE-Creative einer Stelle eine
+   eigene Zeile mit sprache='pl' + original_id. Das Original bleibt unverändert.
+   - Strikt/Layout (render_spec): gleiches Basisbild, gleiche Positionen, nur die
+     Slot-Texte übersetzt → Textebene neu gerendert.
+   - KI/Upload (Text ins Bild gemalt): Texte per Vision lesen + übersetzen, Bild-Edit
+     entfernt alle Schriftzüge aus bild_ohne_logo_url, dann PL-Text als Strikt-Ebene
+     (Hook oben + Info-Block unten) + Logo. Ergebnis hat render_spec → editierbar.
+   Alles bleibt Entwurf (kein Upload zu Meta o. ä.). */
+
+const uebersetzungsLaeufe = new Map(); // job_id → { sprache, gesamt, fertig, fehler[], laeuft, gestartet }
+
+function sprachKontext(job, kunde) {
+  return { firmenname: kunde?.firmenname || '', stelle: job?.stelle || '', region: job?.region || '' };
+}
+
+const LAYOUT_UEBERSETZ_SLOTS = ['hook', 'stelle', 'pill', 'textblock'];
+
+async function uploadCreativePng(buffer, path) {
+  return uploadBuffer({ bucket: CREATIVES_BUCKET, path, buffer, contentType: 'image/png' });
+}
+
+// KI-/Upload-Creative: Basis ohne Text (Bild-Edit) + PL-Strikt-Ebene + Logo.
+// Neuestes textfreies Basisbild zu diesem Original (Dateiname trägt die Original-ID).
+async function vorhandeneSprachBasis(original) {
+  try {
+    const prefix = `sprach-base-${original.id.slice(0, 8)}-entfernen-${original.format}-`;
+    const { data } = await supabase.storage.from('talentone-creatives')
+      .list(original.job_id, { search: prefix, limit: 20, sortBy: { column: 'created_at', order: 'desc' } });
+    const f = (data || []).find(o => o.name.startsWith(prefix));
+    return f ? `${process.env.SUPABASE_URL}/storage/v1/object/public/talentone-creatives/${original.job_id}/${f.name}` : null;
+  } catch { return null; }
+}
+
+// lage = { deBox?, gesichter?, start? } — Hook-Box des DE-Originals, Gesichter-Boxen,
+// oder (bei Bearbeitung) die aktuelle Position als Startpunkt.
+async function renderKiSprachvariante({ original, job, kunde, texte, methode, baseUrl: vorhandeneBase, lage = {} }) {
+  const rand = () => Math.random().toString(36).slice(2, 8);
+  const quelleUrl = original.bild_ohne_logo_url || original.bild_url;
+  let baseUrl = vorhandeneBase;
+  // Ein bereits bezahltes textfreies Basisbild (z. B. aus einem Lauf, der erst beim
+  // Text-Render scheiterte) wiederverwenden statt neu zu erzeugen. Nur für 'entfernen';
+  // 'neu' ist ausdrücklich der Wunsch nach einer frischen Szene.
+  if (!baseUrl && methode !== 'neu') baseUrl = await vorhandeneSprachBasis(original);
+  if (!baseUrl) {
+    const base = await entferneTexteAusBild({ bildUrl: quelleUrl, format: original.format, methode });
+    baseUrl = await uploadCreativePng(base, `${original.job_id}/sprach-base-${original.id.slice(0, 8)}-${methode}-${original.format}-${Date.now()}-${rand()}.png`);
+  }
+  const accent = pickFillColor(kunde?.farben);
+  const spec = {
+    // 'balken': Hook auf eigener CI-Platte — lesbar auf jedem Foto und dem Pinsel-Banner
+    // des KI-Originals am nächsten ('clean' = CI-Farbe direkt aufs Foto war bei dunklen
+    // CI-Farben kaum lesbar, Verprobung 30.11.).
+    kind: 'strikt', base_url: baseUrl, hook: texte.hook || '', text_stil: 'balken', accent,
+    unten: { stelle: texte.stelle || '', pill: texte.pill || '', punkte: texte.punkte || [] },
+    quelle: 'ki-text-entfernt', methode,
+  };
+  // Hook an die Stelle des deutschen Hooks (gleiche Box je Format) + Gesichter-Check.
+  // Gesichter auf dem textfreien Basisbild (= worauf die PL-Ebene liegt), außer bekannt.
+  const gesichter = Array.isArray(lage.gesichter) ? lage.gesichter : await findeGesichter({ bildUrl: baseUrl });
+  const platz = platziereHook({
+    format: original.format, hook: spec.hook, stil: spec.text_stil, unten: spec.unten,
+    deBox: lage.deBox || null, start: lage.start || null, gesichter,
+  });
+  Object.assign(spec, { de_hook_box: lage.deBox || null, gesichter, hook_verschoben: platz.verschoben, hook_warnung: platz.warnung });
+  const positionen = { hook: platz.pos };
+  // Logo nur overlayen, wenn die Quelle logofrei war (sonst steckt es schon im Bild).
+  const mitLogo = !!(kunde?.logo_url && original.bild_ohne_logo_url);
+  const pseudo = { ...original, render_spec: spec, logo_position: original.logo_position };
+  const { bildUrl, bildOhneLogoUrl } = mitLogo
+    ? await rerenderTextLayer({ existing: pseudo, job, kunde, targetFormat: original.format, overrides: positionen })
+    : await (async () => {
+        const withText = await renderTextOverlay({ baseBuffer: (await fetchAsBuffer(baseUrl)).buffer, format: original.format, stil: spec.text_stil, hook: spec.hook, accent, unten: spec.unten, overrides: positionen });
+        return { bildUrl: await uploadCreativePng(withText, `${original.job_id}/${original.format}-txt-${Date.now()}-${rand()}.png`), bildOhneLogoUrl: null };
+      })();
+  return { bildUrl, bildOhneLogoUrl, spec, positionen };
+}
+
+/* Übersetzungs-Cache je Stelle + Sprache: gleicher deutscher Text → gleiche Übersetzung.
+   Quelle sind die schon vorhandenen Sprachvarianten (älteste zuerst, inkl. Korrekturen
+   im Editor). So bekommen Quadrat, Feed und Story derselben Creative-Familie denselben
+   Hook, auch wenn die Vision-Lesung Zeilen anders umbricht. */
+async function ladeUebersetzungsCache(jobId, sprache) {
+  const cache = new Map();
+  const { data } = await supabase.from('talentone_creatives').select('render_spec, created_at')
+    .eq('job_id', jobId).eq('sprache', sprache).eq('archiviert', false).not('original_id', 'is', null)
+    .order('created_at', { ascending: true });
+  const merke = (de, ziel) => {
+    const k = textSchluessel(de);
+    if (k && String(ziel || '').trim() && !cache.has(k)) cache.set(k, String(ziel).trim());
+  };
+  for (const { render_spec: sp } of data || []) {
+    const de = sp?.de_texte || {};
+    if (sp?.kind === 'layout') { for (const k of LAYOUT_UEBERSETZ_SLOTS) merke(de[k], sp.slots?.[k]); continue; }
+    merke(de.hook, sp?.hook);
+    merke(de.stelle, sp?.unten?.stelle);
+    merke(de.pill, sp?.unten?.pill);
+  }
+  return cache;
+}
+
+const zeilenZahl = (t) => String(t || '').split('\n').filter(z => z.trim()).length;
+// Treffer aus dem Cache übernehmen (Hook/Textblock auf die DE-Zeilenzahl gebracht).
+function ausCache(cache, deTexte) {
+  const treffer = {}, offen = {};
+  for (const [k, v] of Object.entries(deTexte || {})) {
+    const c = cache.get(textSchluessel(v));
+    if (c) treffer[k] = ['hook', 'textblock'].includes(k) ? aufZeilen(c, zeilenZahl(v)) : c;
+    else offen[k] = v;
+  }
+  return { treffer, offen };
+}
+async function uebersetzeMitCache({ cache, felder, sprache, kontext }) {
+  const { treffer, offen } = ausCache(cache, felder);
+  const neu = Object.keys(offen).length ? await uebersetzeFelder({ felder: offen, sprache, kontext }) : {};
+  return { ...neu, ...treffer };
+}
+
+// Eine Sprachvariante zu einem DE-Creative erzeugen und als neue Zeile speichern.
+async function erzeugeSprachvariante({ original, job, kunde, sprache, methode = 'entfernen' }) {
+  const ctx = sprachKontext(job, kunde);
+  const spec = original.render_spec;
+  const cache = await ladeUebersetzungsCache(original.job_id, sprache);
+  let bildUrl, bildOhneLogoUrl = null, neuSpec, deTexte, zielTexte, textPositionen = spec?.kind ? (original.text_positionen || null) : null;
+
+  if (spec?.kind === 'strikt') {
+    deTexte = { hook: spec.hook || '' };
+    zielTexte = await uebersetzeMitCache({ cache, felder: deTexte, sprache, kontext: ctx });
+    neuSpec = { ...spec, hook: zielTexte.hook };
+    // Gleiche Position wie DE, plus Gesichter-Check auf dem textfreien Basisbild.
+    const gesichter = spec.base_url ? await findeGesichter({ bildUrl: spec.base_url }) : [];
+    const platz = platziereHook({ format: original.format, hook: neuSpec.hook, stil: spec.text_stil, gesichter,
+      start: mergePositionen('strikt', null, original.format, original.text_positionen).hook });
+    Object.assign(neuSpec, { gesichter, hook_verschoben: platz.verschoben, hook_warnung: platz.warnung });
+    if (platz.verschoben || original.text_positionen) textPositionen = { ...(original.text_positionen || {}), hook: platz.pos };
+    ({ bildUrl, bildOhneLogoUrl } = await rerenderTextLayer({ existing: { ...original, render_spec: neuSpec }, job, kunde, targetFormat: original.format, overrides: textPositionen }));
+  } else if (spec?.kind === 'layout') {
+    deTexte = Object.fromEntries(LAYOUT_UEBERSETZ_SLOTS.filter(k => String(spec.slots?.[k] || '').trim()).map(k => [k, spec.slots[k]]));
+    zielTexte = await uebersetzeMitCache({ cache, felder: deTexte, sprache, kontext: ctx });
+    neuSpec = { ...spec, slots: { ...(spec.slots || {}), ...zielTexte } };
+    ({ bildUrl } = await rerenderTextLayer({ existing: { ...original, render_spec: neuSpec }, job, kunde, targetFormat: original.format, overrides: original.text_positionen }));
+  } else {
+    const hookHinweis = (original.prompt || '').match(/Wortlaut:\s*"([^"]*)"/)?.[1] || (original.prompt || '').match(/Hook:\s*"([^"]*)"/)?.[1] || '';
+    const gelesen = await liesUndUebersetzeKi({ bildUrl: original.bild_url, hookHinweis, sprache, kontext: ctx });
+    deTexte = gelesen.de;
+    // Familien-Konsistenz: schon übersetzte gleiche DE-Texte (z. B. Hook der Quadrat-
+    // Fassung) gewinnen gegen die Einzel-Übersetzung dieses Formats.
+    const { treffer } = ausCache(cache, { hook: deTexte.hook, stelle: deTexte.stelle, pill: deTexte.pill });
+    zielTexte = { ...gelesen.uebersetzt, ...treffer };
+    const r = await renderKiSprachvariante({ original, job, kunde, texte: zielTexte, methode,
+      lage: { deBox: gelesen.hookBox } });
+    bildUrl = r.bildUrl; bildOhneLogoUrl = r.bildOhneLogoUrl; neuSpec = r.spec; textPositionen = r.positionen;
+  }
+  neuSpec = { ...neuSpec, sprache, de_texte: deTexte };
+
+  // Zugeordnete Ad-Copy: PL-Pendant der DE-Ad-Copy, falls schon übersetzt.
+  let adcopyId = null;
+  if (original.adcopy_id) {
+    const { data: ac } = await supabase.from('talentone_adcopies').select('id').eq('original_id', original.adcopy_id).eq('sprache', sprache).maybeSingle();
+    adcopyId = ac?.id || null;
+  }
+  const row = {
+    job_id: original.job_id, format: original.format, typ: 'bild', status: 'fertig',
+    bild_url: bildUrl, bild_ohne_logo_url: bildOhneLogoUrl,
+    logo_position: original.logo_position || null, logo_weisse_flaeche: original.logo_weisse_flaeche !== false,
+    ci_farben_strikt: original.ci_farben_strikt ?? null, text_stil: neuSpec.text_stil || original.text_stil || null,
+    text_positionen: textPositionen,
+    render_spec: neuSpec, sprache, original_id: original.id, adcopy_id: adcopyId,
+    enthaelt_ki_personen: original.enthaelt_ki_personen ?? null,
+    prompt: `Sprachvariante ${SPRACHEN[sprache].kurz} von Creative ${original.id.slice(0, 8)}`,
+  };
+  const { data, error } = await supabase.from('talentone_creatives').insert(row).select().single();
+  if (error) throw new Error(`DB-Insert fehlgeschlagen: ${error.message}`);
+  return data;
+}
+
+/* POST /api/creatives/uebersetzen  body: { job_id, sprache='pl', creative_ids?, methode? }
+   Startet den Hintergrund-Lauf; Status über GET /uebersetzen-status. Bereits
+   vorhandene Varianten (gleiches Original + Sprache) werden übersprungen. */
+router.post('/uebersetzen', async (req, res) => {
+  const { job_id, sprache = 'pl', creative_ids, methode = 'entfernen' } = req.body || {};
+  if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
+  if (!istSprache(sprache)) return res.status(400).json({ error: `Sprache „${sprache}" wird nicht unterstützt.` });
+  if (!['entfernen', 'neu'].includes(methode)) return res.status(400).json({ error: 'methode muss "entfernen" oder "neu" sein.' });
+  const lauf = uebersetzungsLaeufe.get(job_id);
+  if (lauf?.laeuft) return res.status(409).json({ error: 'Für diese Stelle läuft bereits eine Übersetzung.', status: lauf });
+
+  const { data: job } = await supabase.from('talentone_jobs').select('*').eq('id', job_id).maybeSingle();
+  if (!job) return res.status(404).json({ error: 'Job nicht gefunden.' });
+  const kunde = await ladeIdentitaet(job);
+
+  let q = supabase.from('talentone_creatives').select('*').eq('job_id', job_id).eq('archiviert', false)
+    .eq('sprache', 'de').eq('status', 'fertig').eq('typ', 'bild');
+  if (Array.isArray(creative_ids) && creative_ids.length) q = q.in('id', creative_ids);
+  const { data: kandidaten, error } = await q.order('created_at', { ascending: true });
+  if (error) return res.status(500).json({ error: error.message });
+  const { data: vorhanden } = await supabase.from('talentone_creatives').select('original_id')
+    .eq('job_id', job_id).eq('sprache', sprache).eq('archiviert', false).not('original_id', 'is', null);
+  const schon = new Set((vorhanden || []).map(v => v.original_id));
+  const offen = (kandidaten || []).filter(c => !schon.has(c.id) && c.bild_url);
+  if (!offen.length) return res.status(200).json({ gestartet: false, hinweis: 'Keine offenen Creatives — alle haben schon eine Fassung in dieser Sprache.', uebersprungen: schon.size });
+
+  const status = { sprache, gesamt: offen.length, fertig: 0, fehler: [], laeuft: true, gestartet: new Date().toISOString() };
+  uebersetzungsLaeufe.set(job_id, status);
+  res.status(202).json({ gestartet: true, status, uebersprungen: (kandidaten || []).length - offen.length });
+
+  (async () => {
+    const queue = [...offen];
+    const worker = async () => {
+      while (queue.length) {
+        const c = queue.shift();
+        try {
+          await erzeugeSprachvariante({ original: c, job, kunde, sprache, methode });
+          status.fertig++;
+        } catch (err) {
+          console.error(`[uebersetzen] ${c.id.slice(0, 8)}:`, err.message);
+          status.fehler.push({ creative_id: c.id, fehler: friendlyOpenAIError(err) });
+        }
+      }
+    };
+    await worker(); // sequenziell: parallele Chromium-Renders mit großen Basisbildern liefen auf dem VPS in Timeouts
+    status.laeuft = false;
+    console.log(`[uebersetzen] job ${job_id.slice(0, 8)} ${sprache}: ${status.fertig}/${status.gesamt} fertig, ${status.fehler.length} Fehler.`);
+  })().catch(err => { status.laeuft = false; status.fehler.push({ fehler: err.message }); });
+});
+
+router.get('/uebersetzen-status', (req, res) => {
+  const st = uebersetzungsLaeufe.get(req.query.job_id) || null;
+  res.json({ status: st, sprachen: Object.values(SPRACHEN).map(s => ({ code: s.code, label: s.label, kurz: s.kurz })) });
+});
+
+/* GET /api/creatives/:id/uebersetzung → Texte zum Bearbeiten (DE-Vorlage + Ziel). */
+router.get('/:id/uebersetzung', async (req, res) => {
+  const { data: c } = await supabase.from('talentone_creatives').select('*').eq('id', req.params.id).maybeSingle();
+  if (!c) return res.status(404).json({ error: 'Creative nicht gefunden.' });
+  if (!c.sprache || c.sprache === 'de' || !c.render_spec?.kind) return res.status(409).json({ error: 'Kein übersetztes Creative.' });
+  const spec = c.render_spec;
+  let texte;
+  if (spec.kind === 'layout') texte = Object.fromEntries(LAYOUT_UEBERSETZ_SLOTS.filter(k => spec.slots?.[k] != null && (spec.de_texte?.[k] != null || String(spec.slots[k]).trim())).map(k => [k, spec.slots[k]]));
+  else {
+    texte = { hook: spec.hook || '' };
+    if (spec.unten) Object.assign(texte, { stelle: spec.unten.stelle || '', pill: spec.unten.pill || '', punkte: spec.unten.punkte || [] });
+  }
+  const de = spec.de_texte || {};
+  const flach = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Array.isArray(v) ? v.join('\n') : v]));
+  res.json({ kind: spec.kind, sprache: c.sprache, texte, de_texte: de, warnungen: laengenWarnungen(flach(de), flach(texte)), quelle: spec.quelle || null, methode: spec.methode || null });
+});
+
+/* PATCH /api/creatives/:id/uebersetzung  body: { texte: { hook?, stelle?, pill?, textblock?, punkte? }, methode? }
+   Speichert editierte Übersetzung und rendert die Textebene neu (gleiche Positionen).
+   methode:'neu' (nur KI-Varianten) → Basisbild textfrei NEU erzeugen (Fallback). */
+router.patch('/:id/uebersetzung', async (req, res) => {
+  const { texte = {}, methode } = req.body || {};
+  const { data: c } = await supabase.from('talentone_creatives').select('*').eq('id', req.params.id).maybeSingle();
+  if (!c) return res.status(404).json({ error: 'Creative nicht gefunden.' });
+  if (!c.sprache || c.sprache === 'de' || !c.render_spec?.kind) return res.status(409).json({ error: 'Nur übersetzte Creatives sind hier bearbeitbar.' });
+  const str = (v) => (v == null ? undefined : String(v));
+  const spec = { ...c.render_spec };
+  if (spec.kind === 'layout') {
+    const slots = { ...(spec.slots || {}) };
+    for (const k of LAYOUT_UEBERSETZ_SLOTS) if (str(texte[k]) !== undefined) slots[k] = str(texte[k]);
+    spec.slots = slots;
+  } else {
+    if (str(texte.hook) !== undefined) spec.hook = str(texte.hook);
+    if (spec.unten) {
+      const u = { ...spec.unten };
+      if (str(texte.stelle) !== undefined) u.stelle = str(texte.stelle);
+      if (str(texte.pill) !== undefined) u.pill = str(texte.pill);
+      if (texte.punkte !== undefined) u.punkte = (Array.isArray(texte.punkte) ? texte.punkte : String(texte.punkte).split('\n')).map(p => String(p).trim()).filter(Boolean).slice(0, 5);
+      spec.unten = u;
+    }
+  }
+  const { data: job } = await supabase.from('talentone_jobs').select('*').eq('id', c.job_id).single();
+  const kunde = await ladeIdentitaet(job);
+  try {
+    let bildUrl, bildOhneLogoUrl = null, neuSpec = spec, textPositionen = c.text_positionen || null;
+    if (methode === 'neu' || methode === 'entfernen') {
+      if (spec.quelle !== 'ki-text-entfernt') return res.status(400).json({ error: 'Neues Basisbild nur für KI-Varianten.' });
+      const { data: original } = await supabase.from('talentone_creatives').select('*').eq('id', c.original_id).maybeSingle();
+      if (!original) return res.status(409).json({ error: 'Deutsches Original nicht mehr vorhanden.' });
+      // Aktuelle Lage behalten (inkl. manueller Verschiebung); neue Szene → Gesichter neu.
+      const r = await renderKiSprachvariante({ original, job, kunde, texte: { hook: spec.hook, ...(spec.unten || {}) }, methode,
+        lage: { start: c.text_positionen?.hook || null, deBox: c.text_positionen?.hook ? null : spec.de_hook_box, gesichter: methode === 'neu' ? undefined : (spec.gesichter || []) } });
+      bildUrl = r.bildUrl; bildOhneLogoUrl = r.bildOhneLogoUrl; textPositionen = r.positionen;
+      if (spec.base_url && spec.base_url !== r.spec.base_url) await deleteFromStorage(spec.base_url).catch(() => {});
+      neuSpec = { ...r.spec, de_hook_box: spec.de_hook_box || null, sprache: spec.sprache, de_texte: spec.de_texte };
+    } else {
+      // Längerer/kürzerer Text kann jetzt ein Gesicht überdecken → Check mit aktueller Lage als Start.
+      if (spec.kind === 'strikt' && (spec.gesichter || []).length) {
+        const platz = platziereHook({ format: c.format, hook: spec.hook, stil: spec.text_stil, unten: spec.unten, gesichter: spec.gesichter,
+          start: mergePositionen('strikt', null, c.format, c.text_positionen).hook });
+        Object.assign(spec, { hook_verschoben: platz.verschoben, hook_warnung: platz.warnung });
+        if (platz.verschoben) textPositionen = { ...(c.text_positionen || {}), hook: platz.pos };
+      }
+      ({ bildUrl, bildOhneLogoUrl } = await rerenderTextLayer({ existing: { ...c, render_spec: spec }, job, kunde, targetFormat: c.format, overrides: textPositionen }));
+    }
+    const patch = { bild_url: bildUrl, render_spec: neuSpec, text_positionen: textPositionen };
+    if (bildOhneLogoUrl) patch.bild_ohne_logo_url = bildOhneLogoUrl;
+    const { data: updated, error } = await supabase.from('talentone_creatives').update(patch).eq('id', c.id).select().single();
+    if (error) return res.status(500).json({ error: error.message });
+    if (c.bild_url && c.bild_url !== bildUrl) await deleteFromStorage(c.bild_url).catch(() => {});
+    if (bildOhneLogoUrl && c.bild_ohne_logo_url && c.bild_ohne_logo_url !== bildOhneLogoUrl) await deleteFromStorage(c.bild_ohne_logo_url).catch(() => {});
+    res.json({ creative: updated });
+  } catch (err) {
+    console.error('[uebersetzung]', err.message);
+    res.status(err.status || 500).json({ error: friendlyOpenAIError(err) });
+  }
 });
 
 /* ═══════════════ Creative-Wizard V2 — Etappe 2 ═══════════════ */

@@ -12,8 +12,126 @@ const STYLES = [
 export default function JobAdCopies() {
   const { job } = useJob();
   // Neukundengewinnung: manuelle Copy-Verwaltung statt der KI-Oberfläche.
-  if (job.projekttyp === 'neukundengewinnung') return <ManualAdCopies />;
-  return <RecruitingAdCopies />;
+  return (
+    <>
+      {job.projekttyp === 'neukundengewinnung' ? <ManualAdCopies /> : <RecruitingAdCopies />}
+      <SprachvarianteAdCopies />
+    </>
+  );
+}
+
+/* ══════════════════════ Sprachvariante (PL) ══════════════════════
+   Übersetzte Ad-Copies als eigene Variante (sprache + original_id). DE bleibt
+   unberührt; PL ist editierbar (Auto-Save beim Verlassen) und im Export/PDF
+   mit Sprach-Label enthalten. Entwurf — nichts wird hochgeladen. */
+const SPRACH_OPTIONEN = [{ code: 'pl', label: 'Polnisch' }];
+const STIL_LABEL = Object.fromEntries(STYLES.map(s => [s.id, s.label]));
+
+function SprachvarianteAdCopies() {
+  const { job } = useJob();
+  const [sprache, setSprache] = useState('pl');
+  const [items, setItems] = useState([]);
+  const [deItems, setDeItems] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [savingId, setSavingId] = useState(null);
+  const [error, setError] = useState('');
+
+  function load() {
+    Promise.all([api(`/adcopies?job_id=${job.id}&sprache=${sprache}`), api(`/adcopies?job_id=${job.id}`)])
+      .then(([pl, de]) => { setItems(pl.adcopies || []); setDeItems(de.adcopies || []); })
+      .catch(e => setError(e.message));
+  }
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [job.id, sprache]);
+
+  async function uebersetzen(force = false) {
+    setBusy(true); setError('');
+    try {
+      const res = await api('/adcopies/uebersetzen', { method: 'POST', body: { job_id: job.id, sprache, force } });
+      if (res.errors?.length) setError(`${res.errors.length} Übersetzung(en) fehlgeschlagen: ${res.errors[0].error}`);
+      else if (res.skipped?.length && !force) setError(`${res.skipped.length} manuell bearbeitete Übersetzung(en) nicht überschrieben.`);
+      load();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+
+  async function speichern(item, patch) {
+    setSavingId(item.id);
+    try {
+      const res = await api(`/adcopies/${item.id}`, { method: 'PATCH', body: { text: patch.text ?? item.text, ueberschriften: patch.ueberschriften ?? item.ueberschriften } });
+      setItems(prev => prev.map(i => i.id === item.id ? res.adcopy : i));
+    } catch (e) { setError(e.message); }
+    finally { setSavingId(null); }
+  }
+
+  if (!deItems.length && !items.length) return null;
+  const sprachLabel = SPRACH_OPTIONEN.find(o => o.code === sprache)?.label || sprache;
+
+  return (
+    <section style={{ marginTop: 32 }}>
+      <div className="adcopy-head">
+        <div>
+          <h2 className="section-title">🌐 Sprachvariante · {sprachLabel}</h2>
+          <p className="section-sub">Übersetzte Ad-Copies (Entwurf). Deutsch bleibt unverändert; Funnel-Link ist noch der deutsche.</p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <select value={sprache} onChange={e => setSprache(e.target.value)}
+            style={{ fontSize: 12, padding: '4px 6px', border: '1px solid var(--line, #ececea)', borderRadius: 6, background: '#fff' }}>
+            {SPRACH_OPTIONEN.map(o => <option key={o.code} value={o.code}>{o.label}</option>)}
+          </select>
+          <button className="btn-primary btn-sm" disabled={busy || !deItems.length}
+            onClick={() => {
+              const bearbeitet = items.some(i => i.bearbeitet);
+              uebersetzen(bearbeitet && confirm('Manuell bearbeitete Übersetzungen ebenfalls neu übersetzen (überschreibt Änderungen)?'));
+            }}>
+            {busy ? 'Übersetze…' : items.length ? `Neu übersetzen nach ${sprachLabel}` : `Übersetzen nach ${sprachLabel}`}
+          </button>
+        </div>
+      </div>
+      {error && <div className="alert alert-error" style={{ marginBottom: 12 }}>{error}</div>}
+      {items.length > 0 && (
+        <div className="adcopy-grid">
+          {items.map(item => {
+            const de = deItems.find(d => d.id === item.original_id);
+            return (
+              <div key={item.id} className={`adcopy-card ${item.bearbeitet ? 'is-edited' : ''}`}>
+                <header className="adcopy-card-head">
+                  <div>
+                    <div className="adcopy-style">{STIL_LABEL[item.stil] || item.stil || 'Copy'} · {sprache.toUpperCase()}</div>
+                    <div className="adcopy-substyle">{de ? 'Übersetzung der deutschen Fassung' : 'Original gelöscht'}</div>
+                  </div>
+                  {item.bearbeitet && <span className="adcopy-edited-badge">bearbeitet</span>}
+                </header>
+                <textarea className="adcopy-text" defaultValue={item.text} key={`${item.id}-${item.text?.length}`}
+                  onBlur={e => { if (e.target.value !== item.text) speichern(item, { text: e.target.value }); }} />
+                {(item.ueberschriften || []).length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 0' }}>
+                    {(item.ueberschriften || []).map((u, idx) => (
+                      <label key={idx} style={{ fontSize: 11, color: 'var(--ink-3)' }}>
+                        {idx === 0 ? 'Headline' : idx === 1 && item.ueberschriften.length === 2 ? 'Beschreibung' : `Überschrift ${idx + 1}`}
+                        {de?.ueberschriften?.[idx] && <span style={{ color: 'var(--ink-4)' }}> · DE: {de.ueberschriften[idx]}</span>}
+                        <input type="text" defaultValue={u} key={`${item.id}-u${idx}-${u}`}
+                          style={{ width: '100%', fontSize: 13, padding: '4px 6px', border: '1px solid var(--line, #ececea)', borderRadius: 6 }}
+                          onBlur={e => {
+                            if (e.target.value === u) return;
+                            const neu = [...item.ueberschriften]; neu[idx] = e.target.value;
+                            speichern(item, { ueberschriften: neu });
+                          }} />
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <footer className="adcopy-card-foot">
+                  <span style={{ fontSize: 12, fontWeight: 600, color: savingId === item.id ? 'var(--ink-3)' : '#0a8043' }}>
+                    {savingId === item.id ? 'Speichert…' : '✓ Gespeichert'}
+                  </span>
+                </footer>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
 }
 
 function RecruitingAdCopies() {

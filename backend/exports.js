@@ -3,6 +3,17 @@
 
 import archiver from 'archiver';
 import PDFDocument from 'pdfkit';
+import { existsSync } from 'node:fs';
+
+// PDFKit-Standardschriften (Helvetica, WinAnsi) haben keine polnischen Glyphen
+// (ą ę ś ć ź ż ń). Für Sprachvarianten eine Unicode-TTF einbetten: im Container
+// ttf-freefont (FreeSans), lokal macOS-Arial; sonst Helvetica (nur DE sicher).
+const UNICODE_FONT = [
+  ['/usr/share/fonts/freefont/FreeSans.otf', '/usr/share/fonts/freefont/FreeSansBold.otf'],
+  ['/usr/share/fonts/freefont/FreeSans.ttf', '/usr/share/fonts/freefont/FreeSansBold.ttf'],
+  ['/usr/share/fonts/TTF/FreeSans.ttf', '/usr/share/fonts/TTF/FreeSansBold.ttf'],
+  ['/System/Library/Fonts/Supplemental/Arial.ttf', '/System/Library/Fonts/Supplemental/Arial Bold.ttf'],
+].find(([r, b]) => existsSync(r) && existsSync(b)) || null;
 import { callClaudeWithRetry, parseJsonContent } from './claude.js';
 import { fetchAsBuffer } from './storage.js';
 import { supabase } from './supabase.js';
@@ -129,15 +140,19 @@ export async function streamAdCopiesPdf(res, { job, kunde, adcopies }) {
   doc.y = 160;
 
   // Pro Style ein Block
-  const sorted = ['emotional', 'benefit', 'kompakt']
-    .map(s => adcopies.find(a => a.stil === s))
-    .filter(Boolean);
+  // Je Sprache (DE zuerst, dann Sprachvarianten wie PL) ein Durchlauf in Stil-Reihenfolge.
+  const SPRACH_LABEL = { de: '', pl: ' · Polnisch (PL)' };
+  const sprachen = [...new Set(['de', ...adcopies.map(a => a.sprache || 'de')])];
+  const sorted = sprachen.flatMap(sp => ['emotional', 'benefit', 'kompakt']
+    .map(s => adcopies.find(a => a.stil === s && (a.sprache || 'de') === sp))
+    .filter(Boolean));
   for (const a of sorted) {
     if (doc.y > 720) doc.addPage();
-    doc.font('Helvetica-Bold').fontSize(12).fillColor('#0a0a0a')
-      .text(STYLE_LABEL[a.stil] || a.stil, { lineGap: 4 });
+    const uni = (a.sprache || 'de') !== 'de' && UNICODE_FONT;
+    doc.font(uni ? UNICODE_FONT[1] : 'Helvetica-Bold').fontSize(12).fillColor('#0a0a0a')
+      .text(`${STYLE_LABEL[a.stil] || a.stil}${SPRACH_LABEL[a.sprache || 'de'] || ''}`, { lineGap: 4 });
     doc.moveDown(0.4);
-    doc.font('Helvetica').fontSize(11).fillColor('#2a2a2a')
+    doc.font(uni ? UNICODE_FONT[0] : 'Helvetica').fontSize(11).fillColor('#2a2a2a')
       .text(a.text || '', { lineGap: 4, paragraphGap: 6 });
     doc.moveDown(1.4);
   }

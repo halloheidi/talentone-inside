@@ -13,6 +13,7 @@ import LogoRefreshModal from '../../components/LogoRefreshModal.jsx';
 import CreativeEditModal from '../../components/CreativeEditModal.jsx';
 import LayoutVorlageModal from '../../components/LayoutVorlageModal.jsx';
 import AnimierenModal from '../../components/AnimierenModal.jsx';
+import UebersetzungModal from '../../components/UebersetzungModal.jsx';
 import { FreigabeBadge, istGesperrt } from '../../components/FreigabeBadge.jsx';
 
 // Mini-Schema-Thumbnails der deterministischen Layout-Vorlagen (rein CSS, kein Asset).
@@ -111,6 +112,11 @@ export default function JobCreatives() {
   const [textPosTarget, setTextPosTarget] = useState(null);
   const [loadingGalerie, setLoadingGalerie] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
+  // Sprachvariante: Galerie-Filter + laufende Übersetzung (Hintergrund-Lauf am Server).
+  const [sprachFilter, setSprachFilter] = useState('de');
+  const [zielSprache, setZielSprache] = useState('pl');
+  const [sprachLauf, setSprachLauf] = useState(null);
+  const [uebersetzungTarget, setUebersetzungTarget] = useState(null);
   const [showLogoRefresh, setShowLogoRefresh] = useState(false);
   const [logoVeraltet, setLogoVeraltet] = useState(0); // Anzahl Creatives mit altem Logo (fuer Banner)
   const [expected, setExpected] = useState(0);
@@ -330,6 +336,38 @@ export default function JobCreatives() {
       .finally(() => setLoadingGalerie(false));
   }
   useEffect(() => { loadGalerie(); /* eslint-disable-next-line */ }, [job.id, showArchived]);
+
+  /* ───── Sprachvariante ───── */
+  const sprachen = [...new Set(creatives.map(c => c.sprache || 'de'))];
+  const sichtbar = sprachFilter === 'alle' ? creatives : creatives.filter(c => (c.sprache || 'de') === sprachFilter);
+  const SPRACH_NAME = { de: 'Deutsch', pl: 'Polnisch' };
+
+  function pollSprachLauf() {
+    api(`/creatives/uebersetzen-status?job_id=${job.id}`).then(res => {
+      setSprachLauf(res.status);
+      if (res.status?.laeuft) setTimeout(pollSprachLauf, 6000);
+      loadGalerie();
+    }).catch(() => {});
+  }
+  useEffect(() => {
+    api(`/creatives/uebersetzen-status?job_id=${job.id}`).then(res => {
+      if (res.status?.laeuft) { setSprachLauf(res.status); setTimeout(pollSprachLauf, 6000); }
+    }).catch(() => {});
+    // eslint-disable-next-line
+  }, [job.id]);
+
+  async function onUebersetzen() {
+    const de = creatives.filter(c => (c.sprache || 'de') === 'de' && c.typ === 'bild');
+    if (!de.length) { alert('Keine deutschen Bild-Creatives zum Übersetzen.'); return; }
+    if (!confirm(`Alle ${de.length} deutschen Bild-Creatives nach ${SPRACH_NAME[zielSprache]} übersetzen?\n\nDie Originale bleiben unverändert. Strikt-/Layout-Creatives werden nur neu beschriftet; bei KI-Creatives wird der deutsche Text aus dem Bild entfernt (1 Bild-Credit je Creative, ~1 Min). Bereits übersetzte werden übersprungen. Alles bleibt Entwurf.`)) return;
+    try {
+      const res = await api('/creatives/uebersetzen', { method: 'POST', body: { job_id: job.id, sprache: zielSprache } });
+      if (!res.gestartet) { alert(res.hinweis || 'Nichts zu tun.'); return; }
+      setSprachLauf(res.status);
+      setSprachFilter(zielSprache);
+      setTimeout(pollSprachLauf, 4000);
+    } catch (err) { alert('Übersetzen fehlgeschlagen: ' + err.message); }
+  }
 
   // Ad-Copies einmalig laden (nur Neukundengewinnung) — für die Zuordnung pro Creative.
   useEffect(() => {
@@ -1303,8 +1341,17 @@ export default function JobCreatives() {
           <div>
             <h2 className="section-title">{showArchived ? 'Archiv' : 'Galerie'}</h2>
             <p className="section-sub">
-              {creatives.length} {showArchived ? 'archivierte' : 'aktive'} Creative{creatives.length === 1 ? '' : 's'} für dieses Projekt.
+              {sichtbar.length} {showArchived ? 'archivierte' : 'aktive'} Creative{sichtbar.length === 1 ? '' : 's'} für dieses Projekt{sprachFilter !== 'alle' && sprachen.length > 1 ? ` (${SPRACH_NAME[sprachFilter] || sprachFilter})` : ''}.
             </p>
+            {(sprachen.length > 1 || sprachFilter !== 'de') && (
+              <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                {[...new Set(['de', ...sprachen])].concat('alle').map(sp => (
+                  <button key={sp} className={`btn-ghost btn-sm ${sprachFilter === sp ? 'is-active' : ''}`} onClick={() => setSprachFilter(sp)}>
+                    {sp === 'alle' ? 'Alle' : `${SPRACH_NAME[sp] || sp} (${creatives.filter(c => (c.sprache || 'de') === sp).length})`}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <button
@@ -1338,6 +1385,19 @@ export default function JobCreatives() {
                 {bulkStoryBusy ? 'Starte…' : '📱 Stories aus Feed ableiten'}
               </button>
             )}
+            {!showArchived && creatives.some(c => (c.sprache || 'de') === 'de' && c.typ === 'bild') && (
+              <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                <select value={zielSprache} onChange={e => setZielSprache(e.target.value)} disabled={!!sprachLauf?.laeuft}
+                  style={{ fontSize: 12, padding: '4px 6px', border: '1px solid var(--line, #ececea)', borderRadius: 6, background: '#fff' }}
+                  title="Zielsprache">
+                  <option value="pl">Polnisch</option>
+                </select>
+                <button className="btn-ghost btn-sm" onClick={onUebersetzen} disabled={!!sprachLauf?.laeuft}
+                  title="Sprachvariante aller deutschen Creatives erzeugen (Originale bleiben unverändert)">
+                  {sprachLauf?.laeuft ? `Übersetze… ${sprachLauf.fertig}/${sprachLauf.gesamt}` : '🌐 Übersetzen nach …'}
+                </button>
+              </span>
+            )}
             {!showArchived && (
               <button className="btn-ghost btn-sm" onClick={() => setShowCreativeUpload(true)} title="Eigene Bilder/Videos hochladen">
                 <Icon name="plus" /> Fertiges Creative hochladen
@@ -1360,6 +1420,11 @@ export default function JobCreatives() {
             </button>
           </div>
         )}
+        {sprachLauf && !sprachLauf.laeuft && sprachLauf.fehler?.length > 0 && (
+          <div className="alert alert-error" style={{ marginBottom: 12 }}>
+            Übersetzung: {sprachLauf.fertig}/{sprachLauf.gesamt} fertig, {sprachLauf.fehler.length} fehlgeschlagen — {sprachLauf.fehler[0]?.fehler}
+          </div>
+        )}
         {loadingGalerie && <div className="card empty">Lade Galerie…</div>}
         {!loadingGalerie && creatives.length === 0 && (
           <div className="card empty">
@@ -1367,9 +1432,9 @@ export default function JobCreatives() {
             <p>Wähle oben einen Modus und klick auf „Creatives generieren" — oder lade rechts oben fertige Anzeigen hoch.</p>
           </div>
         )}
-        {creatives.length > 0 && (
+        {sichtbar.length > 0 && (
           <div className="creative-grid">
-            {creatives.map((c, i) => (
+            {sichtbar.map((c, i) => (
               <div key={c.id} className={`creative-card format-${c.format}`}>
                 <button
                   type="button"
@@ -1425,6 +1490,14 @@ export default function JobCreatives() {
                   )}
                   {c.quelle === 'upload' && (
                     <span className="creative-upload-badge" title="Manuell hochgeladen">⬆ Hochgeladen</span>
+                  )}
+                  {c.sprache && c.sprache !== 'de' && (
+                    <span style={{ position: 'absolute', top: 8, left: 8, background: '#fff', color: '#0a0a0a', border: '1px solid #0a0a0a', padding: '2px 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, letterSpacing: 0.05 }}
+                      title="Sprachvariante (Entwurf) — Original bleibt unverändert">🌐 {c.sprache.toUpperCase()}</span>
+                  )}
+                  {c.sprache && c.sprache !== 'de' && c.render_spec?.hook_warnung && (
+                    <span style={{ position: 'absolute', top: 34, left: 8, background: '#fff4d6', color: '#5a4300', border: '1px solid #f0c040', padding: '2px 8px', borderRadius: 6, fontSize: 10, fontWeight: 700 }}
+                      title={c.render_spec.hook_warnung}>⚠️ Gesicht verdeckt?</span>
                   )}
                   {(reviewKommentare[`creative_${c.id}`] || '').trim() && (
                     <span className="creative-feedback-badge" title="Kunde hat einen Änderungswunsch hinterlassen">📝 Änderungswunsch</span>
@@ -1494,7 +1567,12 @@ export default function JobCreatives() {
                 <div className="creative-foot">
                   <span className="creative-date">{new Date(c.created_at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
                   <div className="creative-actions">
-                    {c.typ !== 'video' && c.quelle !== 'upload' && (
+                    {c.sprache && c.sprache !== 'de' && c.render_spec && (
+                      <button className="btn-ghost btn-sm" onClick={() => setUebersetzungTarget(c)} title="Übersetzte Texte bearbeiten und neu rendern">
+                        🌐 Übersetzung bearbeiten
+                      </button>
+                    )}
+                    {c.typ !== 'video' && c.quelle !== 'upload' && (c.sprache || 'de') === 'de' && (
                       <>
                         <button className="btn-ghost btn-sm" onClick={() => openEdit(c)} title="Kleiner Eingriff — Motiv bleibt, nur das Gewünschte ändert sich">
                           ✏️ Gezielt ändern
@@ -1559,11 +1637,19 @@ export default function JobCreatives() {
 
         {lightboxIndex !== null && (
           <Lightbox
-            items={creatives}
+            items={sichtbar}
             index={lightboxIndex}
             onClose={() => setLightboxIndex(null)}
             onNavigate={setLightboxIndex}
             filenameFor={buildFilename}
+          />
+        )}
+
+        {uebersetzungTarget && (
+          <UebersetzungModal
+            creative={uebersetzungTarget}
+            onClose={() => setUebersetzungTarget(null)}
+            onSaved={(neu) => setCreatives(prev => prev.map(c => c.id === neu.id ? { ...c, ...neu } : c))}
           />
         )}
 

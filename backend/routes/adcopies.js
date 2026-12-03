@@ -3,6 +3,7 @@ import { supabase } from '../supabase.js';
 import { generateAdCopy, ensureLinkInText, isValidStyle, STYLES, generateHeadlines } from '../adcopies.js';
 import { getPublicBaseUrl } from '../branding.js';
 import { identitaet } from '../identitaet.js';
+import { istSprache, uebersetzeAdcopy } from '../sprachvariante.js';
 
 const router = Router();
 
@@ -28,9 +29,13 @@ async function loadFunnelUrl(job_id) {
 }
 
 /* GET /api/adcopies?job_id=…  */
+// ?sprache=pl → nur diese Sprache; ?sprache=alle → alle; ohne Parameter → nur 'de'
+// (bestehende Oberflächen erwarten genau eine Ad-Copy je Stil).
 router.get('/', async (req, res) => {
   let q = supabase.from('talentone_adcopies').select('*');
   if (req.query.job_id) q = q.eq('job_id', req.query.job_id);
+  const sprache = String(req.query.sprache || 'de');
+  if (sprache !== 'alle') q = q.eq('sprache', sprache);
   const { data, error } = await q;
   if (error) return res.status(500).json({ error: error.message });
   // Stabile Sortierung: emotional → benefit → kompakt
@@ -80,7 +85,7 @@ async function loadSpruchKontext(job_id) {
 async function generateAndStore({ job, kunde, style, funnelUrl, spruchKontext }) {
   // Bestehende für diesen Style+Job löschen (Replace-Semantik)
   await supabase.from('talentone_adcopies')
-    .delete().eq('job_id', job.id).eq('stil', style);
+    .delete().eq('job_id', job.id).eq('stil', style).eq('sprache', 'de');
   const out = await generateAdCopy({ job, kunde, style, funnelUrl, spruchKontext });
   const { data, error } = await supabase
     .from('talentone_adcopies')
@@ -109,7 +114,7 @@ router.post('/generate', async (req, res) => {
 
     // Bestehende laden (für Skip-Logik)
     const { data: existing = [] } = await supabase
-      .from('talentone_adcopies').select('*').eq('job_id', job_id);
+      .from('talentone_adcopies').select('*').eq('job_id', job_id).eq('sprache', 'de');
 
     const skipped = [];
     const toGenerate = wanted.filter(s => {
@@ -190,13 +195,15 @@ router.post('/manuell', async (req, res) => {
    senden zusätzlich stil/headline/beschreibung; ueberschriften wird dann als
    [Headline, Beschreibung] gesetzt. bearbeitet=true. */
 router.patch('/:id', async (req, res) => {
-  const { text, stil, headline, beschreibung } = req.body || {};
+  const { text, stil, headline, beschreibung, ueberschriften } = req.body || {};
   if (typeof text !== 'string') return res.status(400).json({ error: 'text ist Pflicht.' });
   const patch = { text, bearbeitet: true };
   if (typeof stil === 'string') patch.stil = stil.trim() || null;
   if (headline !== undefined || beschreibung !== undefined) {
     patch.ueberschriften = [String(headline || '').trim(), String(beschreibung || '').trim()];
   }
+  // Sprachvarianten-Editor: komplette Überschriften-Liste (Reihenfolge bleibt).
+  if (Array.isArray(ueberschriften)) patch.ueberschriften = ueberschriften.map(u => String(u ?? '').trim()).slice(0, 5);
   const { data, error } = await supabase
     .from('talentone_adcopies')
     .update(patch)
@@ -225,8 +232,9 @@ router.post('/update-links', async (req, res) => {
     const funnelUrl = await loadFunnelUrl(job_id);
     if (!funnelUrl) return res.status(400).json({ error: 'Kein Funnel-Link verfügbar — bitte erst Funnel anlegen oder externe URL eintragen.' });
 
+    // Nur DE: PL-Fassungen behalten ihren übersetzten Link-/CTA-Text (eigener PL-Funnel folgt).
     const { data: list = [] } = await supabase
-      .from('talentone_adcopies').select('*').eq('job_id', job_id);
+      .from('talentone_adcopies').select('*').eq('job_id', job_id).eq('sprache', 'de');
 
     let updated = 0, skipped = 0;
     for (const a of list) {
@@ -239,6 +247,53 @@ router.post('/update-links', async (req, res) => {
     res.json({ updated, skipped, funnel_url: funnelUrl });
   } catch (err) {
     console.error('[update-links]', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/* POST /api/adcopies/uebersetzen  body: { job_id, sprache='pl', force? }
+   Übersetzt alle DE-Ad-Copies der Stelle in eine eigene Variante (sprache + original_id).
+   Vorhandene, manuell bearbeitete Übersetzungen bleiben ohne force stehen. Verknüpft
+   danach PL-Creatives mit der passenden PL-Ad-Copy (über die DE-Zuordnung). */
+router.post('/uebersetzen', async (req, res) => {
+  const { job_id, sprache = 'pl', force } = req.body || {};
+  if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
+  if (!istSprache(sprache)) return res.status(400).json({ error: `Sprache „${sprache}" wird nicht unterstützt.` });
+  try {
+    const { job, kunde } = await loadJobAndKunde(job_id);
+    const { data: alle = [] } = await supabase.from('talentone_adcopies').select('*').eq('job_id', job_id);
+    const de = alle.filter(a => (a.sprache || 'de') === 'de');
+    if (!de.length) return res.status(400).json({ error: 'Keine deutschen Ad-Copies vorhanden.' });
+    const kontext = { firmenname: kunde?.firmenname || '', stelle: job?.stelle || '', region: job?.region || '' };
+    const skipped = [], errors = [], ergebnis = [];
+    await Promise.all(de.map(async (a) => {
+      const vorhanden = alle.find(x => x.original_id === a.id && x.sprache === sprache);
+      if (vorhanden?.bearbeitet && !force) { skipped.push({ id: a.id, stil: a.stil, reason: 'Übersetzung manuell bearbeitet — force erforderlich' }); return; }
+      try {
+        const out = await uebersetzeAdcopy({ adcopy: a, sprache, kontext });
+        const row = { text: out.text, ueberschriften: out.ueberschriften, bearbeitet: false };
+        const q = vorhanden
+          ? supabase.from('talentone_adcopies').update(row).eq('id', vorhanden.id)
+          : supabase.from('talentone_adcopies').insert({ ...row, job_id, stil: a.stil, sprache, original_id: a.id });
+        const { data, error } = await q.select().single();
+        if (error) throw new Error(error.message);
+        ergebnis.push(data);
+      } catch (err) { errors.push({ id: a.id, stil: a.stil, error: err.message }); }
+    }));
+    // PL-Creatives ohne Ad-Copy-Zuordnung: Zuordnung des DE-Originals übernehmen.
+    const map = Object.fromEntries(ergebnis.map(p => [p.original_id, p.id]));
+    const { data: plCreatives = [] } = await supabase.from('talentone_creatives').select('id, original_id, adcopy_id')
+      .eq('job_id', job_id).eq('sprache', sprache).is('adcopy_id', null).not('original_id', 'is', null);
+    if (plCreatives.length) {
+      const { data: originale = [] } = await supabase.from('talentone_creatives').select('id, adcopy_id').in('id', plCreatives.map(c => c.original_id));
+      for (const c of plCreatives) {
+        const deAc = originale.find(o => o.id === c.original_id)?.adcopy_id;
+        if (deAc && map[deAc]) await supabase.from('talentone_creatives').update({ adcopy_id: map[deAc] }).eq('id', c.id);
+      }
+    }
+    res.status(201).json({ adcopies: ergebnis, skipped, errors });
+  } catch (err) {
+    console.error('[adcopies/uebersetzen]', err.message);
     res.status(500).json({ error: err.message });
   }
 });

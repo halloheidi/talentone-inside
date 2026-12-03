@@ -16,8 +16,11 @@ const BASE_FONT = {
   strikt: { hook: 96 },
 };
 const SNAP = 0.018; // Snap-Toleranz (Anteil)
+// Strikt-Hook: Renderer-Startschriftgrad je Format (== text-overlay.js).
+const STRIKT_HOOK_FONT = { quadrat: 96, feed: 104, story: 120 };
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function ueberlappt(a, b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
 
 export default function TextPositionModal({ open, creative, onClose, onSaved }) {
   const [data, setData] = useState(null);      // Server-Antwort (bloecke, slots, …)
@@ -27,7 +30,9 @@ export default function TextPositionModal({ open, creative, onClose, onSaved }) 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [gesichtVerdeckt, setGesichtVerdeckt] = useState(false);
   const stageRef = useRef(null);
+  const hookRef = useRef(null);
   const stageWRef = useRef(480);
 
   useEffect(() => {
@@ -50,6 +55,16 @@ export default function TextPositionModal({ open, creative, onClose, onSaved }) 
   }, [open, creative]);
 
   const catKey = data ? (data.kind === 'layout' ? `layout:${data.vorlage}` : 'strikt') : null;
+  const gesichter = data?.gesichter || [];
+
+  // Gesichter-Check live: echte Proxy-Box des Hooks gegen die erkannten Gesichter.
+  useEffect(() => {
+    if (!gesichter.length || !hookRef.current || !stageRef.current) { setGesichtVerdeckt(false); return; }
+    const st = stageRef.current.getBoundingClientRect();
+    const r = hookRef.current.getBoundingClientRect();
+    const box = { x: (r.left - st.left) / st.width, y: (r.top - st.top) / st.height, w: r.width / st.width, h: r.height / st.height };
+    setGesichtVerdeckt(gesichter.some(g => ueberlappt(box, g)));
+  });
   const meta = data?.positionen || {};   // enthält w/align je Block
   const safe = data?.safe || { top: 0.04, bottom: 0.04 };
   // Stil-Spec kommt aus creative-ci.js (Server) — eine Quelle für Vorschau + Render.
@@ -121,7 +136,9 @@ export default function TextPositionModal({ open, creative, onClose, onSaved }) 
 
   const stageW = stageRef.current?.getBoundingClientRect().width || stageWRef.current || 480;
   const pxFor = (key) => {
-    const base = (BASE_FONT[catKey] || {})[key] || 40;
+    const base = catKey === 'strikt' && key === 'hook'
+      ? (STRIKT_HOOK_FONT[data?.format] || 96)
+      : ((BASE_FONT[catKey] || {})[key] || 40);
     return base * (pos[key]?.scale || 1) * (stageW / CANVAS_W);
   };
 
@@ -204,6 +221,19 @@ export default function TextPositionModal({ open, creative, onClose, onSaved }) 
                 height: 1, background: 'rgba(0,180,255,0.9)', pointerEvents: 'none' }} />
             ))}
 
+            {/* Gesichter-Zonen (Sprachvarianten): Hook soll sie nicht überdecken */}
+            {gesichter.map((g, i) => (
+              <div key={`g${i}`} title="Gesicht — nicht überdecken" style={{
+                position: 'absolute', left: `${g.x * 100}%`, top: `${g.y * 100}%`, width: `${g.w * 100}%`, height: `${g.h * 100}%`,
+                border: '2px dashed rgba(255,200,0,0.95)', borderRadius: 6, pointerEvents: 'none', zIndex: 4 }}>
+                <span style={{ position: 'absolute', left: 2, top: 2, fontSize: 10, fontWeight: 700, color: '#000',
+                  background: 'rgba(255,200,0,0.95)', padding: '0 4px', borderRadius: 3 }}>Gesicht</span>
+              </div>
+            ))}
+
+            {/* Fester Info-Block unten (Sprachvariante) — nur Anzeige, nicht verschiebbar */}
+            {data.unten && <UntenProxy unten={data.unten} format={data.format} stil={stil} scale={stageW / CANVAS_W} safeBottom={safe.bottom} />}
+
             {/* Block-Proxies */}
             {data.bloecke.map(b => {
               const p = pos[b.key]; if (!p) return null;
@@ -212,6 +242,7 @@ export default function TextPositionModal({ open, creative, onClose, onSaved }) 
               const txt = String(data.slots?.[b.key] || '');
               return (
                 <div key={b.key}
+                  ref={b.key === 'hook' ? hookRef : undefined}
                   onMouseDown={(e) => startDrag(b.key, e)}
                   onTouchStart={(e) => startDrag(b.key, e)}
                   style={{
@@ -222,11 +253,17 @@ export default function TextPositionModal({ open, creative, onClose, onSaved }) 
                     outlineOffset: 2, borderRadius: 4, zIndex: isSel ? 6 : 5,
                   }}>
                   <ProxyText blockKey={b.key} catKey={catKey} text={txt}
-                    stil={stil} px={pxFor(b.key)} align={m.align || 'left'} />
+                    stil={stil} px={pxFor(b.key)} align={m.align || 'left'} textStil={data.text_stil} />
                 </div>
               );
             })}
           </div>
+
+          {gesichtVerdeckt && (
+            <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 6, background: '#fff4d6', border: '1px solid #f0c040', fontSize: 13 }}>
+              ⚠️ Der Hook überdeckt ein Gesicht (gelb markiert). Bitte verschieben oder verkleinern.
+            </div>
+          )}
 
           {/* Größen-Slider + Reset für den aktiven Block */}
           {sel && pos[sel] && (
@@ -260,7 +297,27 @@ export default function TextPositionModal({ open, creative, onClose, onSaved }) 
 // CSS-Spiegel der Server-Blockstile — Farben/Schatten kommen aus der Stil-Spec
 // (creative-ci.js, via API). Keine eigene Farb-/Glow-/Versal-Logik mehr, damit die
 // Vorschau denselben Regeln folgt wie der Renderer (nur Position/Größe bleibt Proxy).
-function ProxyText({ blockKey, catKey, text, stil, px, align }) {
+// Info-Block unten links (Sprachvariante) — Spiegel von buildUntenHtml in text-overlay.js.
+function UntenProxy({ unten, format, stil, scale, safeBottom }) {
+  const k = format === 'story' ? 1.15 : format === 'feed' ? 1.05 : 1;
+  const f = (v) => `${Math.max(5, v * k * scale)}px`;
+  const fill = stil?.fill || '#e2001a', ink = stil?.ink || '#ffffff';
+  const punkte = (unten.punkte || []).filter(p => String(p || '').trim()).slice(0, 5);
+  return (
+    <div style={{ position: 'absolute', left: '5.2%', width: format === 'story' ? '88%' : '64%', bottom: `calc(${safeBottom * 100}% + ${28 * scale}px)`,
+      display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 12 * scale, pointerEvents: 'none', zIndex: 3, opacity: 0.9 }}>
+      {unten.stelle && <span style={{ background: fill, color: ink, fontWeight: 900, fontSize: f(64), lineHeight: 1.08,
+        padding: `${8 * scale}px ${22 * scale}px`, textTransform: 'uppercase', whiteSpace: 'nowrap', maxWidth: '100%', overflow: 'hidden' }}>{unten.stelle}</span>}
+      {unten.pill && <span style={{ background: 'rgba(10,10,10,0.78)', color: '#fff', fontWeight: 700, fontSize: f(30),
+        padding: `${8 * scale}px ${18 * scale}px`, whiteSpace: 'nowrap', maxWidth: '100%', overflow: 'hidden' }}>{unten.pill}</span>}
+      {punkte.length > 0 && <div style={{ color: '#fff', fontWeight: 700, fontSize: f(30), lineHeight: 1.22, textShadow: '0 2px 8px rgba(0,0,0,0.6)' }}>
+        {punkte.map((p, i) => <div key={i}><span style={{ color: fill }}>● </span>{p}</div>)}
+      </div>}
+    </div>
+  );
+}
+
+function ProxyText({ blockKey, catKey, text, stil, px, align, textStil }) {
   const fill = stil?.fill || '#e2001a';
   const ink = stil?.ink || '#ffffff';
   const titleShadow = stil?.titleShadow || '0 2px 8px rgba(0,0,0,0.45)';
@@ -301,6 +358,17 @@ function ProxyText({ blockKey, catKey, text, stil, px, align }) {
               ? <em key={si} style={{ color: fill, fontStyle: 'italic' }}>{seg.slice(1, -1)}</em>
               : <span key={si}>{seg}</span>)}
           </span>
+        ))}
+      </span>
+    );
+  }
+  // Strikt-Hook im Balken-Stil (Sprachvarianten): je Zeile CI-Platte, leicht versetzt.
+  if (catKey === 'strikt' && textStil === 'balken') {
+    return (
+      <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: px * 0.1, maxWidth: '100%' }}>
+        {String(text).replace(/\*/g, '').split('\n').filter(Boolean).map((l, i) => (
+          <span key={i} style={{ ...common, lineHeight: 1.06, textTransform: 'uppercase', background: fill, color: ink, whiteSpace: 'nowrap',
+            padding: `${px * 0.08}px ${px * 0.23}px`, borderRadius: px * 0.08, marginLeft: i * px * 0.35 }}>{l}</span>
         ))}
       </span>
     );
