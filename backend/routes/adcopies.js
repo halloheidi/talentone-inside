@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { supabase } from '../supabase.js';
-import { generateAdCopy, ensureLinkInText, isValidStyle, STYLES, generateHeadlines } from '../adcopies.js';
+import { generateAdCopy, ensureLinkInText, linkFuerSprache, isValidStyle, STYLES, generateHeadlines } from '../adcopies.js';
 import { getPublicBaseUrl } from '../branding.js';
 import { identitaet } from '../identitaet.js';
 import { istSprache, uebersetzeAdcopy } from '../sprachvariante.js';
@@ -8,11 +8,12 @@ import { istSprache, uebersetzeAdcopy } from '../sprachvariante.js';
 const router = Router();
 
 // Liefert die aktuell gültige Funnel-URL oder null (wenn kein Funnel oder intern aber nicht veröffentlicht)
-async function loadFunnelUrl(job_id) {
+// Öffentlicher Link des Funnels DIESER Sprache (Migr. 127) — null, wenn keiner live ist.
+async function loadFunnelUrl(job_id, sprache = 'de') {
   const { data: funnel } = await supabase
     .from('talentone_funnels')
     .select('id, veroeffentlicht, extern, extern_url, job_id')
-    .eq('job_id', job_id)
+    .eq('job_id', job_id).eq('sprache', sprache)
     .order('created_at', { ascending: false }).limit(1).maybeSingle();
   if (!funnel) return null;
   if (funnel.extern && funnel.extern_url) return funnel.extern_url;
@@ -147,8 +148,10 @@ router.post('/:id/regenerate', async (req, res) => {
     const { data: existing, error: e1 } = await supabase
       .from('talentone_adcopies').select('*').eq('id', req.params.id).single();
     if (e1 || !existing) return res.status(404).json({ error: 'Ad-Copy nicht gefunden.' });
+    // Generator schreibt Deutsch — eine Sprachfassung entsteht nur über „Übersetzen".
+    if ((existing.sprache || 'de') !== 'de') return res.status(409).json({ error: 'Sprachfassung bitte über „Übersetzen“ neu erzeugen (Neu-Generieren schreibt Deutsch).' });
     const { job, kunde } = await loadJobAndKunde(existing.job_id);
-    const funnelUrl = await loadFunnelUrl(existing.job_id);
+    const funnelUrl = await loadFunnelUrl(existing.job_id, 'de');
     const spruchKontext = await loadSpruchKontext(existing.job_id);
     const out = await generateAdCopy({ job, kunde, style: existing.stil, funnelUrl, spruchKontext });
     const { data, error } = await supabase
@@ -229,22 +232,25 @@ router.post('/update-links', async (req, res) => {
   if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
 
   try {
-    const funnelUrl = await loadFunnelUrl(job_id);
-    if (!funnelUrl) return res.status(400).json({ error: 'Kein Funnel-Link verfügbar — bitte erst Funnel anlegen oder externe URL eintragen.' });
+    // Je Sprache der eigene Funnel: DE-Copies → DE-Funnel, PL-Copies → PL-Funnel.
+    // Ohne PL-Funnel behalten PL-Copies den Platzhalter (nie den DE-Link).
+    const urls = { de: await loadFunnelUrl(job_id, 'de'), pl: await loadFunnelUrl(job_id, 'pl') };
+    if (!urls.de && !urls.pl) return res.status(400).json({ error: 'Kein Funnel-Link verfügbar — bitte erst Funnel anlegen oder externe URL eintragen.' });
 
-    // Nur DE: PL-Fassungen behalten ihren übersetzten Link-/CTA-Text (eigener PL-Funnel folgt).
-    const { data: list = [] } = await supabase
-      .from('talentone_adcopies').select('*').eq('job_id', job_id).eq('sprache', 'de');
-
+    const { data: list = [] } = await supabase.from('talentone_adcopies').select('*').eq('job_id', job_id);
     let updated = 0, skipped = 0;
+    const je_sprache = {};
     for (const a of list) {
-      const nextText = ensureLinkInText(a.text || '', funnelUrl);
-      if (nextText === a.text) { skipped++; continue; }
+      const sp = a.sprache || 'de';
+      const st = (je_sprache[sp] ||= { funnel_url: urls[sp] || null, updated: 0, skipped: 0 });
+      const fremde = Object.entries(urls).filter(([k]) => k !== sp).map(([, u]) => u);
+      const nextText = linkFuerSprache(a.text || '', urls[sp] || null, fremde, sp);
+      if (nextText === a.text) { skipped++; st.skipped++; continue; }
       const { error } = await supabase
         .from('talentone_adcopies').update({ text: nextText }).eq('id', a.id);
-      if (!error) updated++;
+      if (!error) { updated++; st.updated++; }
     }
-    res.json({ updated, skipped, funnel_url: funnelUrl });
+    res.json({ updated, skipped, funnel_url: urls.de, je_sprache });
   } catch (err) {
     console.error('[update-links]', err.message);
     res.status(500).json({ error: err.message });
@@ -265,13 +271,16 @@ router.post('/uebersetzen', async (req, res) => {
     const de = alle.filter(a => (a.sprache || 'de') === 'de');
     if (!de.length) return res.status(400).json({ error: 'Keine deutschen Ad-Copies vorhanden.' });
     const kontext = { firmenname: kunde?.firmenname || '', stelle: job?.stelle || '', region: job?.region || '' };
+    // Link der Übersetzung: Funnel der Zielsprache, sonst Platzhalter (nie der DE-Link).
+    const deUrl = await loadFunnelUrl(job_id, 'de');
+    const zielUrl = await loadFunnelUrl(job_id, sprache);
     const skipped = [], errors = [], ergebnis = [];
     await Promise.all(de.map(async (a) => {
       const vorhanden = alle.find(x => x.original_id === a.id && x.sprache === sprache);
       if (vorhanden?.bearbeitet && !force) { skipped.push({ id: a.id, stil: a.stil, reason: 'Übersetzung manuell bearbeitet — force erforderlich' }); return; }
       try {
         const out = await uebersetzeAdcopy({ adcopy: a, sprache, kontext });
-        const row = { text: out.text, ueberschriften: out.ueberschriften, bearbeitet: false };
+        const row = { text: linkFuerSprache(out.text, zielUrl, [deUrl], sprache), ueberschriften: out.ueberschriften, bearbeitet: false };
         const q = vorhanden
           ? supabase.from('talentone_adcopies').update(row).eq('id', vorhanden.id)
           : supabase.from('talentone_adcopies').insert({ ...row, job_id, stil: a.stil, sprache, original_id: a.id });

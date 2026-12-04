@@ -256,7 +256,7 @@ router.patch('/:id/zuordnen', async (req, res) => {
 
   // Funnel-Referenz auf den Ziel-Job nachziehen (falls vorhanden).
   const { data: zielFunnel } = await supabase.from('talentone_funnels')
-    .select('id').eq('job_id', zielJobId).order('created_at', { ascending: false }).limit(1).maybeSingle();
+    .select('id').eq('job_id', zielJobId).eq('sprache', 'de').order('created_at', { ascending: false }).limit(1).maybeSingle();
 
   const { data, error } = await supabase.from('talentone_bewerbungen')
     .update({ job_id: zielJobId, funnel_id: zielFunnel?.id || null, zuordnung_unklar: false })
@@ -297,7 +297,7 @@ router.post('/job/:jobId/vorqualifizierung-vorschlaege', async (req, res) => {
       .from('talentone_kunden').select('firmenname, branche').eq('id', job.kunde_id).maybeSingle();
 
     const { data: funnel } = await supabase
-      .from('talentone_funnels').select('screens').eq('job_id', job.id)
+      .from('talentone_funnels').select('screens').eq('job_id', job.id).eq('sprache', 'de')
       .order('created_at', { ascending: false }).limit(1).maybeSingle();
 
     const funnelFragen = [];

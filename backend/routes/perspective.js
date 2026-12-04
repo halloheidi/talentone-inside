@@ -31,6 +31,7 @@ const router = Router();
  */
 router.post('/create', async (req, res) => {
   const { job_id, schema = 'lang', website_domain } = req.body || {};
+  const sprache = req.body?.sprache === 'pl' ? 'pl' : 'de'; // Funnel je Sprache (Migr. 127)
   if (!job_id) return res.status(400).json({ error: 'job_id fehlt.' });
 
   try {
@@ -93,16 +94,20 @@ router.post('/create', async (req, res) => {
 
     // 3. Prompt bauen — bei anonymer Stelle mit neutraler Identität + Anzeige-Ort.
     const jobFuerPrompt = anon ? { ...job, region: anzeigeOrt(job) } : job;
-    const prompt = buildRecruitingPrompt({ job: jobFuerPrompt, kunde: anon ? ident : kundenMitDomain, schema, bildUrls });
-    const funnelName = `${(anon ? ident.firmenname : kundenMitDomain.firmenname)} — ${job.stelle || 'Recruiting-Funnel'}`.slice(0, 120);
+    const promptBasis = buildRecruitingPrompt({ job: jobFuerPrompt, kunde: anon ? ident : kundenMitDomain, schema, bildUrls });
+    const prompt = sprache === 'pl'
+      ? `${promptBasis}\n\nSPRACHE: Der GESAMTE Funnel (alle Texte, Fragen, Antwortoptionen, Buttons, Danke-Seite) ist auf POLNISCH, Du-Form („ty“), für polnischsprachige Fachkräfte. Firmen- und Ortsnamen unverändert.`
+      : promptBasis;
+    const funnelName = `${(anon ? ident.firmenname : kundenMitDomain.firmenname)} — ${job.stelle || 'Recruiting-Funnel'}${sprache === 'pl' ? ' (PL)' : ''}`.slice(0, 120);
 
     // 4. Funnel-Row anlegen ODER die (per Typ-Auswahl vorab angelegte) Row
     //    wiederverwenden — sonst entstehen zwei Funnel-Rows pro Job.
     const { data: bestehendeRow } = await supabase.from('talentone_funnels')
-      .select('id').eq('job_id', job.id)
+      .select('id').eq('job_id', job.id).eq('sprache', sprache)
       .order('created_at', { ascending: false }).limit(1).maybeSingle();
     const rowPatch = {
       job_id: job.id,
+      sprache,
       extern: false,
       funnel_typ: 'perspective',
       perspective_status: 'creating',

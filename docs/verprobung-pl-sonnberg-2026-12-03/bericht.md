@@ -34,6 +34,64 @@ Vergleichsbilder (je DE Quadrat | PL Quadrat | DE Story | PL Story): `paar1.jpg`
 ## Auffälligkeiten
 
 - **Fehler und Fix:** Bei „emotional“ scheiterte die PL-Übersetzung zweimal mit „kein gültiges JSON“. Claude schloss polnische Zitate („dzięki") mit einem ASCII-Anführungszeichen. Der Fix in `backend/claude.js` repariert das nur, wenn das normale Parsen fehlschlägt. Er ist noch nicht deployt; erzeugt wurde die Fassung im Wegwerf-Container mit dem Fix. Derselbe Fehler trat beim ersten DE-Lauf von „emotional“ auf.
-- **Wortwahl:** Weihnachtsgeld heißt im PL-Kompakttext „trzynastka“ (13. Gehalt), sonst „dodatek świąteczny“. Das sollte jemand mit Polnisch-Kenntnis prüfen.
+- **Wortwahl:** Weihnachtsgeld hieß im PL-Kompakttext „trzynastka“ (13. Gehalt), sonst „dodatek świąteczny“. Vereinheitlicht, siehe Nachtrag.
 - **Platzhalter:** „[Funnel-Link wird ergänzt]“ bleibt in allen Copies stehen, bis der Funnel steht.
-- **KI-Artefakte in DE:** In Quadrat 2, Story 2 und Story 3 ist ein leerer gestrichelter Rahmen neben dem Logo zu sehen. Die DE-Stories haben unten einen unscharfen Streifen. Die PL-Fassungen haben beides nicht, weil der Text entfernt und das Bild neu aufgebaut wird.
+- **KI-Artefakte in DE:** Leerer gestrichelter Rahmen neben dem Logo, behoben (siehe Nachtrag). Die DE-Stories haben unten einen unscharfen Streifen. Die PL-Fassungen haben beides nicht, weil der Text entfernt und das Bild neu aufgebaut wird.
+
+## Nachtrag 03.12. (nach Deploy `adc3d91`)
+
+### Gestrichelter Rahmen am Logo
+
+**Ursache:** Die KI hat den Rahmen selbst ins Bild gemalt. Es ist kein Overlay und keine leere Logo-Platte oder Pill. Der Bild-Prompt verlangt „oben rechts einen ruhigen Bereich (~22 % × 18 %) für das Logo freihalten“. gpt-image-2 deutet das manchmal als Layout-Platzhalter und zeichnet einen gestrichelten Kasten oder einen Eckwinkel. Das Logo-Overlay danach ist kleiner (Story: 16 % Breite, anders positioniert) und deckt den Kasten nur teilweise ab.
+
+**Fix** (`backend/imagegen.js`): Neue Regel `KEIN_LOGO_PLATZHALTER` in allen drei Logo-Freihalte-Anweisungen: KI-Modus, Foto-Modus und Foto-Overlay. Sie verbietet ausdrücklich Rahmen, gestrichelte Linien, Boxen und Platzhalter; an der Stelle soll die Szene selbst zu sehen sein. Noch nicht deployt.
+
+**Sonnberg neu gerendert:** Betroffen waren nur 2 von 8 DE-Bildern, nicht 3. Story 2 (`dcd10df1`) hat keinen Rahmen, das war im ersten Bericht falsch zugeordnet. Bearbeitet wurde per gezielter Bildänderung auf dem logofreien Rohbild; danach wurde das Logo neu aufgelegt. Motiv und Texte sind unverändert. Die Bilder wurden in derselben Zeile ersetzt, damit PL-Verknüpfung und Review-Auswahl erhalten bleiben.
+
+| Creative | Format | alt (bild_url) | neu |
+|---|---|---|---|
+| d372f2f8 | Quadrat 2 | quadrat-1796310692298-tgo8fb.png | quadrat-edit-1796321248750-2dbq7y.png |
+| 8716f9c4 | Story 3 | story-1796310778551-v6emng.png | story-edit-1796321316057-yitcaz.png |
+
+**Andere Kunden, letzte 14 Tage:** 118 DE-Bild-Creatives aus 9 Stellen, archivierte eingeschlossen, per Sichtprüfung der Logo-Ecke. Treffer:
+
+| Kunde | Creative | Format | Art | Status |
+|---|---|---|---|---|
+| Elektrotechnik Sonnberg | d372f2f8 | Quadrat | gestrichelt | aktiv, **behoben** |
+| Elektrotechnik Sonnberg | 8716f9c4 | Story | gestrichelt | aktiv, **behoben** |
+| PERMATON | d27df2da | Story | Eckwinkel um das Logo | **aktiv, offen** |
+| PERMATON | a682c8f8 | Story | Eckwinkel | archiviert |
+| PERMATON | 1568d933 | Story | gestrichelt | archiviert |
+| PERMATON | 81fb79ac | Story | gestrichelt | archiviert |
+| PERMATON | 0e2b8319 | Quadrat | gestrichelt | archiviert |
+| PERMATON | b0c06478 | Story | gestrichelt | archiviert |
+| Fensterbau Knaak | 4ab5fff7 | Story | gestrichelt | archiviert |
+| Fensterbau Knaak | 063e8ae8 | Story | Linienrahmen | archiviert |
+| Fensterbau Knaak | ab8122d6 | Story | gestrichelt | archiviert |
+| Jürgen Schwarz Heizungsbau | 0acb70a5 | Story | Eckwinkel orange | archiviert |
+| Keime Fenster und Türen | 20702bb7 | Quadrat | gestrichelt | archiviert |
+| VReSH energie | e46fb9fd | Quadrat | gestrichelt | archiviert |
+
+Am häufigsten betroffen sind Stories (10 von 14). Verwandt, aber kein Rahmen: Jürgen Schwarz `1bbfb0d2` (archiviert) zeigt einen logoähnlichen Schwung, den die KI gemalt hat. Testbetrieb Wirth `0ace9bf0` ließ sich beim Scan nicht laden und ist nicht geprüft.
+
+### Weihnachtsgeld und Glossar
+
+- „trzynastka“ ist raus: PL-Kompakt `d7fdc5d1` sagt jetzt „dodatek świąteczny i urlopowy“.
+- Auch die dritte Variante „dodatkowe wynagrodzenie świąteczne“ wurde vereinheitlicht: PL-Emotional `a820b8f4` und die PL-Story `4519fe87` (Text neu gerendert).
+- Alle Sonnberg-PL-Texte sagen jetzt „dodatek świąteczny“.
+- Neues Glossar `backend/uebersetzungs-glossar.js` mit rund 40 DE→PL-Fachbegriffen (Zulagen, Fahrzeug, Vertrag, Berufe, Bewerbung).
+  - Jeder Eintrag hat eine verbindliche Übersetzung und, wo nötig, eine Liste verbotener Varianten.
+  - Es wird in alle drei Übersetzungswege eingespielt: Textfelder, Vision-Lesen der KI-Creatives und Ad-Copies.
+  - Nachkontrolle: Taucht trotzdem eine verbotene Variante auf, korrigiert ein zweiter, gezielter Aufruf nur diesen Begriff.
+- Test im Wegwerf-Container: „Weihnachtsgeld“ → „dodatek świąteczny“, „Firmenwagen“ → „auto służbowe“.
+- Offen für Polnisch-Kenntnis: Die Sonnberg-PL-Texte schreiben „Samochód służbowy“; das Glossar sagt künftig „auto służbowe“. Beides ist korrekt, aber uneinheitlich.
+
+### Funnel je Sprache
+
+- Migration 127 (`talentone_funnels.sprache`, Default „de“, auf Prod angewendet, additiv): Bestandsfunnels sind DE.
+- Funnel-Bereich: Leiste „Funnels dieser Stelle“ mit DE/PL-Badge, Typ und Status je Funnel. Ein Klick wechselt den Funnel; „+ PL-Funnel anlegen“ öffnet die normale Typ-Auswahl für die PL-Fassung. Perspective-Anlage für PL setzt eine Polnisch-Anweisung in den Prompt.
+- Creative-Galerie: Beim Filter „Polnisch“ (oder „Alle“) steht „Ziel-Funnel: PL-Funnel (Typ · live/Entwurf)“ mit Link. Ohne PL-Funnel erscheint eine Warnung.
+- Ad-Copies: „Links aktualisieren“ setzt je Sprache den eigenen Funnel ein, DE → DE-Funnel und PL → PL-Funnel. Ohne PL-Funnel behalten PL-Copies den Platzhalter, ein DE-Link wird dort ersetzt. Beim Übersetzen gilt dasselbe.
+- „Neu generieren“ einer PL-Copy ist gesperrt, weil es deutschen Text schreiben würde.
+- Portal, Kunden-Review, Export, Go-Live-Checkliste und Bewerbungen: Sie lesen ausdrücklich den DE-Funnel, damit ein neuer PL-Funnel dort nichts verdrängt.
+- Sonnberg-Stand: ein DE-Funnel (Perspective, noch nicht live), kein PL-Funnel. Die Galerie zeigt dort also die Warnung.

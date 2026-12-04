@@ -42,15 +42,31 @@ async function loadJobAndKunde(job_id) {
 // GET /api/funnels?job_id=… — liefert den Funnel des Jobs oder null.
 // KEINE Auto-Anlage mehr: ist noch keiner da, zeigt das Frontend die Typ-Auswahl
 // (Perspective / onepage / Tool-Funnel intern) und legt erst nach der Wahl an.
+// ?sprache=pl → der PL-Funnel (ohne Parameter: DE). Zusätzlich `funnels`: Kurzliste
+// aller Funnels der Stelle (je Sprache der neueste) für Sprach-Badges/Umschalter.
 router.get('/', async (req, res) => {
   const { job_id } = req.query;
   if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
+  const sprache = req.query.sprache === 'pl' ? 'pl' : 'de';
 
-  const { data: existing, error: e1 } = await supabase
-    .from('talentone_funnels').select('*').eq('job_id', job_id).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  const { data: alle, error: e1 } = await supabase
+    .from('talentone_funnels').select('*').eq('job_id', job_id).order('created_at', { ascending: false });
   if (e1) return res.status(500).json({ error: e1.message });
-  res.json({ funnel: existing || null });
+  const neuesteJeSprache = {};
+  for (const f of alle || []) { const sp = f.sprache || 'de'; if (!neuesteJeSprache[sp]) neuesteJeSprache[sp] = f; }
+  const funnels = Object.values(neuesteJeSprache).map(funnelKurz);
+  res.json({ funnel: neuesteJeSprache[sprache] || null, funnels });
 });
+
+// Kurzform für Badges/Hinweise: Sprache, Typ, Status, öffentliche URL (nur wenn live).
+export function funnelKurz(f) {
+  return {
+    id: f.id, sprache: f.sprache || 'de', funnel_typ: f.funnel_typ || null,
+    veroeffentlicht: !!f.veroeffentlicht, extern: !!f.extern,
+    url: (f.extern && f.extern_url) ? f.extern_url : null,
+    perspective_status: f.perspective_status || null,
+  };
+}
 
 // POST /api/funnels — legt den Funnel mit gewähltem Typ an (idempotent pro Job).
 // body: { job_id, funnel_typ: 'perspective'|'onepage'|'intern' }
@@ -58,9 +74,10 @@ router.post('/', async (req, res) => {
   const { job_id, funnel_typ } = req.body || {};
   if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
   const typ = ['perspective', 'onepage', 'intern'].includes(funnel_typ) ? funnel_typ : 'intern';
+  const sprache = req.body?.sprache === 'pl' ? 'pl' : 'de'; // idempotent je Stelle + Sprache
 
   const { data: existing } = await supabase
-    .from('talentone_funnels').select('*').eq('job_id', job_id)
+    .from('talentone_funnels').select('*').eq('job_id', job_id).eq('sprache', sprache)
     .order('created_at', { ascending: false }).limit(1).maybeSingle();
   if (existing) {
     // Bereits vorhanden → Typ nachtragen, wenn noch keiner gesetzt ist.
@@ -75,7 +92,7 @@ router.post('/', async (req, res) => {
   }
 
   const { data: created, error } = await supabase.from('talentone_funnels')
-    .insert({ job_id, funnel_typ: typ, extern: typ === 'onepage', fragen: [], bilder: {} })
+    .insert({ job_id, sprache, funnel_typ: typ, extern: typ === 'onepage', fragen: [], bilder: {} })
     .select().single();
   if (error) return res.status(500).json({ error: error.message });
   res.json({ funnel: created });

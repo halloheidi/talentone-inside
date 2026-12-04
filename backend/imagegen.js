@@ -540,6 +540,11 @@ const EBENEN_TIEFE_REGEL =
   'leicht (Kopf und Schulter liegen VOR dem Text) — Tiefeneffekt wie bei hochwertigen Social-Ads. Der Text/das ' +
   'Banner liegt HINTER der Person, nicht davor. ' + TEXT_GESICHT_REGEL;
 
+// Der freigehaltene Logo-Bereich darf NICHT als Layout-Platzhalter gemalt werden:
+// gpt-image-2 zeichnete dort sonst einen leeren gestrichelten Rahmen (Sonnberg 03.12.),
+// den das spätere Logo-Overlay nur teilweise verdeckt.
+export const KEIN_LOGO_PLATZHALTER = 'WICHTIG: Der freigehaltene Bereich ist KEIN Gestaltungselement. Zeichne dort KEINEN Rahmen, KEINE gestrichelte oder gepunktete Linie, KEINE Box, KEIN Rechteck, KEINE Markierung, KEINEN Platzhalter und KEINE leere Fläche mit Kontur — dort ist einfach die Szene selbst (Wand, Himmel, unscharfer Hintergrund o. Ä.) zu sehen.';
+
 // Prompt für Modus "ki" — komplett neues Bild generieren, optional mit Person als Vorlage.
 // Hinweis für eine hochgeladene Stil-Vorlage (referenzbild_nutzen). Das Bild wird
 // als LETZTES Referenzbild in image[] mitgeschickt.
@@ -562,7 +567,7 @@ function buildPromptKI({ job, kunde, motiv, format, hasLogo, person, spruch, sti
     : farben;
 
   const refHinweis = [];
-  const LOGO_FREI_HINWEIS = `KRITISCH — LOGO-REGEL: Zeichne im gesamten Bild KEIN Logo, KEIN Firmenlogo, KEIN Signet, KEIN Markenzeichen, KEINEN Firmenname-Text, KEINE Wortmarke, KEINE Buchstaben-Grafik, die an ein Logo erinnert. Das echte Original-Logo wird nachträglich per Code oben rechts als Overlay eingefügt. Halte im Bereich oben rechts (ca. 22% Breite × 18% Höhe, mit ~3% Abstand zum Rand) einen ruhigen, weitgehend flächigen Bereich frei (keine Gesichter, keine wichtigen Details, keine Text-Elemente) — der Bereich darf farblich Teil der Szene sein, aber ohne kritische Bildinhalte. Farb-Balance darf sich am mitgelieferten Logo orientieren, das Logo selbst darf NIRGENDS ins Bild.`;
+  const LOGO_FREI_HINWEIS = `KRITISCH — LOGO-REGEL: Zeichne im gesamten Bild KEIN Logo, KEIN Firmenlogo, KEIN Signet, KEIN Markenzeichen, KEINEN Firmenname-Text, KEINE Wortmarke, KEINE Buchstaben-Grafik, die an ein Logo erinnert. Das echte Original-Logo wird nachträglich per Code oben rechts als Overlay eingefügt. Halte im Bereich oben rechts (ca. 22% Breite × 18% Höhe, mit ~3% Abstand zum Rand) einen ruhigen, weitgehend flächigen Bereich frei (keine Gesichter, keine wichtigen Details, keine Text-Elemente) — der Bereich darf farblich Teil der Szene sein, aber ohne kritische Bildinhalte. Farb-Balance darf sich am mitgelieferten Logo orientieren, das Logo selbst darf NIRGENDS ins Bild. ${KEIN_LOGO_PLATZHALTER}`;
   // Logo-Anweisung: entweder "nur Farb-Referenz, nie ins Bild" (Default) oder
   // "platziere das echte Logo auf der Kleidung" (logoAufKleidung).
   const logoRefText = logoAufKleidung ? logoKleidungHinweis(logoModus)
@@ -601,7 +606,7 @@ FLEXIBLER BEREICH OBEN (die oberen ca. 65% der Bildfläche — Stil & Anordnung 
   Kompakte Begriffe wie "Firmenwagen", "Tankkarte", "30 Tage Urlaub" — keine Sätze. Anordnung frei (z.B. vertikal links, horizontal oben, etc.)
 
 • ${hasLogo
-    ? `LOGO wird NACHTRÄGLICH oben rechts eingefügt — dort NICHTS platzieren, den Bereich freilassen (ca. 20% Breite × 15% Höhe). KEIN Firmenname-Text im Bild.`
+    ? `LOGO wird NACHTRÄGLICH oben rechts eingefügt — dort NICHTS platzieren, den Bereich freilassen (ca. 20% Breite × 15% Höhe). ${KEIN_LOGO_PLATZHALTER} KEIN Firmenname-Text im Bild.`
     : `FIRMENNAME-SCHRIFTZUG dezent oben oder im Header-Bereich: "${firmenname}" als sauberer Text-Schriftzug, klein (max. 10% Bildhöhe). KEIN Logo-Element.`}
 
 • Person/Hauptmotiv im VORDERGRUND (Seite/Mitte frei wählbar) — sie überlappt die Headline leicht (siehe Ebenen-Regel unten)
@@ -779,7 +784,7 @@ function buildPromptNeukunden({ job, kunde, motiv, format, mode, hasLogo, person
   const farben = buildFarbenHinweis(kunde);
 
   const refHinweis = [];
-  const LOGO_FREI = `KRITISCH — LOGO-REGEL: Zeichne im gesamten Bild KEIN Logo, KEIN Firmenlogo, KEIN Signet, KEIN Markenzeichen, KEINEN Firmenname-Text, KEINE Wortmarke. Das echte Original-Logo wird nachträglich per Code oben rechts als Overlay eingefügt. Halte oben rechts (ca. 22% Breite × 18% Höhe, mit ~3% Abstand zum Rand) einen ruhigen Bereich frei (keine wichtigen Details, keine Text-Elemente).`;
+  const LOGO_FREI = `KRITISCH — LOGO-REGEL: Zeichne im gesamten Bild KEIN Logo, KEIN Firmenlogo, KEIN Signet, KEIN Markenzeichen, KEINEN Firmenname-Text, KEINE Wortmarke. Das echte Original-Logo wird nachträglich per Code oben rechts als Overlay eingefügt. Halte oben rechts (ca. 22% Breite × 18% Höhe, mit ~3% Abstand zum Rand) einen ruhigen Bereich frei (keine wichtigen Details, keine Text-Elemente). ${KEIN_LOGO_PLATZHALTER}`;
   if (mode === 'foto') {
     if (hasLogo) {
       refHinweis.push(`MITGELIEFERTE BILDER:\n[BILD 1 — DATEINAME "firmenlogo"] = FIRMENLOGO. NUR als Farb-Referenz. ${LOGO_FREI}\n[BILD 2 — DATEINAME "hintergrundfoto"] = HINTERGRUND. Übernimm EXAKT als Hintergrund, ohne Verfremdung.`);

@@ -11,6 +11,7 @@ import GoLiveCheckliste from '../../components/GoLiveCheckliste.jsx';
 import KriterienPanel from '../../components/KriterienPanel.jsx';
 import { MitarbeiterStimmenVorschlag } from '../../components/MitarbeiterStimmen.jsx';
 import { getBrandBaseUrl, getApiBaseUrl } from '../../lib/branding.js';
+import { FunnelSprachLeiste, SprachBadge, SPRACH_LABEL } from '../../components/FunnelSprache.jsx';
 import { istGesperrt } from '../../components/FreigabeBadge.jsx';
 
 const TYPE_META = {
@@ -126,6 +127,9 @@ function FunnelTypPicker({ title, onPick, current, onCancel }) {
 export default function JobFunnel() {
   const { job, kunde, reload } = useJob();
   const [funnel, setFunnel] = useState(null);
+  // Funnel je Sprache (Migr. 127): aktive Sprache + Kurzliste aller Funnels der Stelle.
+  const [sprache, setSprache] = useState('de');
+  const [funnelListe, setFunnelListe] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [referenzen, setReferenzen] = useState([]);
@@ -169,11 +173,12 @@ export default function JobFunnel() {
   function loadAll() {
     setLoading(true);
     Promise.all([
-      api(`/funnels?job_id=${job.id}`),
+      api(`/funnels?job_id=${job.id}&sprache=${sprache}`),
       api(`/kunden/${kunde.id}/referenzbilder`).catch(() => ({ referenzbilder: [] })),
     ])
       .then(async ([f, r]) => {
         let funnelData = f.funnel;
+        setFunnelListe(f.funnels || []);
         setReferenzen((r.referenzbilder || []).filter(x => x.typ === 'foto'));
         // Kein Funnel → Leerzustand mit Typ-Auswahl (kein Auto-Anlegen mehr).
         if (!funnelData) {
@@ -245,7 +250,7 @@ export default function JobFunnel() {
       .catch(err => setError(err.message))
       .finally(() => setLoading(false));
   }
-  useEffect(() => { loadAll(); /* eslint-disable-next-line */ }, [job.id]);
+  useEffect(() => { loadAll(); /* eslint-disable-next-line */ }, [job.id, sprache]);
 
   const [showTypPicker, setShowTypPicker] = useState(false);
   // Leerzustand: Typ wählen → Funnel anlegen (intern generiert Screens).
@@ -253,7 +258,7 @@ export default function JobFunnel() {
     setError('');
     setInitBusy(true);
     try {
-      await api('/funnels', { method: 'POST', body: { job_id: job.id, funnel_typ: typ } });
+      await api('/funnels', { method: 'POST', body: { job_id: job.id, funnel_typ: typ, sprache } });
       loadAll();
     } catch (e) {
       setError(e.message);
@@ -444,6 +449,16 @@ export default function JobFunnel() {
   // b) SPA-Navigation (Tab-Wechsel etc.) blockieren → 3-Optionen-Dialog.
   const { blockedNav, proceedNav, cancelNav } = useNavigationBlocker(dirty);
 
+  function wechsleSprache(sp) {
+    if (sp === sprache) return;
+    if (dirty && !window.confirm('Ungespeicherte Änderungen am aktuellen Funnel verwerfen?')) return;
+    setFunnel(null);
+    setSprache(sp);
+  }
+  const sprachLeiste = (
+    <FunnelSprachLeiste funnels={funnelListe} aktiv={sprache} onWechsel={wechsleSprache} agentur={kunde?.agentur} />
+  );
+
   if (loading || initBusy) {
     return <div className="card empty">{initBusy ? 'KI generiert die Funnel-Texte… (~10–20 Sekunden)' : 'Lade Funnel…'}</div>;
   }
@@ -451,9 +466,15 @@ export default function JobFunnel() {
   if (!funnel) {
     return (
       <div className="funnel-editor">
+        {sprachLeiste}
         {error && <div className="alert alert-error" style={{ marginBottom: 12 }}>{error}</div>}
+        {sprache !== 'de' && (
+          <p className="pane-hint" style={{ marginBottom: 10 }}>
+            <SprachBadge sprache={sprache} /> Eigener {SPRACH_LABEL[sprache]}-Funnel für diese Stelle. Die {SPRACH_LABEL[sprache]}-Ad-Copies verlinken ihn, sobald er live ist; Portal und Kunden-Review zeigen weiter nur den DE-Funnel.
+          </p>
+        )}
         <FunnelTypPicker
-          title="Welchen Funnel-Typ nutzt dieses Projekt?"
+          title={sprache === 'de' ? 'Welchen Funnel-Typ nutzt dieses Projekt?' : `Welchen Funnel-Typ nutzt der ${SPRACH_LABEL[sprache]}-Funnel?`}
           onPick={pickTyp}
         />
       </div>
@@ -487,6 +508,7 @@ export default function JobFunnel() {
 
   return (
     <div className="funnel-editor">
+      {sprachLeiste}
       <div style={{ marginBottom: 16 }}>
         <PixelKachel jobId={job.id} perspectiveHinweis={istPerspective} />
       </div>
@@ -571,7 +593,7 @@ export default function JobFunnel() {
 
       {/* Automatische Perspective-Erstellung — derzeit deaktiviert, als graue
           Fläche erhalten (nach dem API-Upgrade schreibt sie in dieselben Felder). */}
-      {istPerspective && <PerspectiveSection job={job} kunde={kunde} reload={reload} />}
+      {istPerspective && <PerspectiveSection job={job} kunde={kunde} reload={reload} sprache={sprache} />}
 
       {/* Telefonische Vorqualifizierung */}
       <VorqualifizierungSection job={job} reload={reload} />
@@ -1227,7 +1249,7 @@ function KoFragenEditor({ fragen = [], onChange }) {
 // Automatische Perspective-Erstellung — derzeit deaktiviert (API-Upgrade ausstehend).
 // Als graue Fläche erhalten: nach dem Upgrade schreibt der Flow in dieselben Felder
 // (Live-URL, Editor-URL, Webhook), die oben manuell gepflegt werden.
-function PerspectiveSection({ job, kunde, reload }) {
+function PerspectiveSection({ job, kunde, reload, sprache = 'de' }) {
   const [showCreate, setShowCreate] = useState(false);
   return (
     <fieldset className="formular-section" style={{ borderColor: '#e5e5e5', opacity: 0.6 }}>
@@ -1244,7 +1266,7 @@ function PerspectiveSection({ job, kunde, reload }) {
       </button>
       {showCreate && (
         <CreateModal
-          job={job} kunde={kunde}
+          job={job} kunde={kunde} sprache={sprache}
           onClose={() => setShowCreate(false)}
           onDone={() => { setShowCreate(false); reload?.(); }}
         />
@@ -1281,7 +1303,7 @@ function ManuellChecklist({ funnelRow, onToggle, jobId }) {
   );
 }
 
-function CreateModal({ job, kunde, onClose, onDone }) {
+function CreateModal({ job, kunde, sprache = 'de', onClose, onDone }) {
   const [schema, setSchema] = useState('lang');
   const [domain, setDomain] = useState(kunde?.website_domain || kunde?.website_url || '');
   const [busy, setBusy] = useState(false);
@@ -1293,10 +1315,10 @@ function CreateModal({ job, kunde, onClose, onDone }) {
     try {
       const res = await api('/perspective/create', {
         method: 'POST',
-        body: { job_id: job.id, schema, website_domain: domain.trim() || null },
+        body: { job_id: job.id, schema, website_domain: domain.trim() || null, sprache },
       });
-      // Nach Anlegen: aktuelle Funnel-Row zurueckziehen
-      const { funnel } = await api(`/funnels?job_id=${job.id}`);
+      // Nach Anlegen: aktuelle Funnel-Row (dieser Sprache) zurueckziehen
+      const { funnel } = await api(`/funnels?job_id=${job.id}&sprache=${sprache}`);
       onDone(funnel || null);
     } catch (e) { setErr(e.message); setBusy(false); }
   }

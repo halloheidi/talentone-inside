@@ -556,7 +556,7 @@ router.get('/review/:token', async (req, res) => {
   const { data: adcopies = [] } = await supabase
     .from('talentone_adcopies').select('*').eq('job_id', job.id);
   const { data: funnel } = await supabase
-    .from('talentone_funnels').select('*').eq('job_id', job.id)
+    .from('talentone_funnels').select('*').eq('job_id', job.id).eq('sprache', 'de') // Portal = DE
     .order('created_at', { ascending: false }).limit(1).maybeSingle();
   const funnelUrl = !funnel?.id ? null
     : (funnel.extern && funnel.extern_url) ? funnel.extern_url
@@ -2145,7 +2145,7 @@ router.get('/portal/:token', async (req, res) => {
     // Pro Job den Funnel-URL bauen (extern > intern-veroeffentlicht)
     const funnelUrlByJob = {};
     for (const f of (funnelsRes.data || [])) {
-      if (funnelUrlByJob[f.job_id]) continue;
+      if (funnelUrlByJob[f.job_id] || (f.sprache && f.sprache !== 'de')) continue; // Portal = DE
       const url = (f.extern && f.extern_url) ? f.extern_url
                 : (f.veroeffentlicht ? `${getPublicBaseUrl(kunde.agentur)}/f/${f.id}` : null);
       if (url) funnelUrlByJob[f.job_id] = url;

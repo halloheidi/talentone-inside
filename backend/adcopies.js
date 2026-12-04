@@ -420,8 +420,12 @@ export async function generateAdCopy({ job, kunde, style, funnelUrl, spruchKonte
   return { stil: style, text, ueberschriften };
 }
 
+// CTA-Zeile, falls weder Platzhalter noch URL im Text steht — je Sprache.
+const CTA_JE_SPRACHE = { de: '👉 Jetzt bewerben:', pl: '👉 Aplikuj teraz:' };
+
 // Stellt sicher, dass der Funnel-Link (oder Platzhalter) im Text steht. Idempotent.
-export function ensureLinkInText(text, funnelUrl) {
+// sprache steuert nur die angehängte CTA-Zeile.
+export function ensureLinkInText(text, funnelUrl, sprache = 'de') {
   if (!text) return text;
   const target = funnelUrl || LINK_PLACEHOLDER;
   // Bereits drin?
@@ -436,5 +440,16 @@ export function ensureLinkInText(text, funnelUrl) {
     return text.replace(urlMatch[0], funnelUrl);
   }
   // Sonst: am Ende anhängen
-  return text.trimEnd() + `\n\n👉 Jetzt bewerben: ${target}`;
+  return text.trimEnd() + `\n\n${CTA_JE_SPRACHE[sprache] || CTA_JE_SPRACHE.de} ${target}`;
+}
+
+// Link einer Sprachfassung setzen: eigener Funnel-Link der Sprache, sonst Platzhalter.
+// Ein fremdsprachiger Funnel-Link (z. B. der DE-Link in einer PL-Copy) fliegt raus.
+export function linkFuerSprache(text, eigeneUrl, fremdeUrls = [], sprache = 'de') {
+  if (!text) return text;
+  let t = text;
+  for (const u of fremdeUrls.filter(Boolean)) {
+    if (u !== eigeneUrl) t = t.split(u).join(eigeneUrl || LINK_PLACEHOLDER);
+  }
+  return eigeneUrl ? ensureLinkInText(t, eigeneUrl, sprache) : t;
 }

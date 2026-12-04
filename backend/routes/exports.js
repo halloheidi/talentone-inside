@@ -48,7 +48,7 @@ async function loadFullJob(jobId) {
   const { data: adcopies = [] } = await supabase
     .from('talentone_adcopies').select('*').eq('job_id', jobId);
   const { data: funnel } = await supabase
-    .from('talentone_funnels').select('*').eq('job_id', jobId).order('created_at', { ascending: false }).limit(1).maybeSingle();
+    .from('talentone_funnels').select('*').eq('job_id', jobId).eq('sprache', 'de').order('created_at', { ascending: false }).limit(1).maybeSingle();
   return { job, kunde, creatives, adcopies, funnel };
 }
 

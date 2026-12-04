@@ -552,7 +552,7 @@ router.get('/:id/pixel-context', async (req, res) => {
       // bzw. für Onepage-Funnels der Hinweis „im Builder prüfen".
       supabase.from('talentone_funnels')
         .select('funnel_typ, pixel_id, pixel_id_quelle')
-        .eq('job_id', job.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+        .eq('job_id', job.id).eq('sprache', 'de').order('created_at', { ascending: false }).limit(1).maybeSingle(),
     ]);
 
     const aktive = pixel.filter(p => p.aktiv);
@@ -621,7 +621,7 @@ router.get('/:id/golive', async (req, res) => {
     const { data: funnel } = await supabase
       .from('talentone_funnels')
       .select('funnel_typ, veroeffentlicht, extern, extern_url, manual_webhook_done, manual_pixel_done')
-      .eq('job_id', req.params.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
+      .eq('job_id', req.params.id).eq('sprache', 'de').order('created_at', { ascending: false }).limit(1).maybeSingle();
 
     const auto = await goliveAutoSignale(req.params.id, funnel);
     res.json({
@@ -965,7 +965,7 @@ router.post('/:id/kriterien-vorschlag', async (req, res) => {
     const { data: kunde } = await supabase.from('talentone_kunden')
       .select('firmenname, branche').eq('id', job.kunde_id).maybeSingle();
     const { data: funnel } = await supabase.from('talentone_funnels')
-      .select('screens').eq('job_id', job.id)
+      .select('screens').eq('job_id', job.id).eq('sprache', 'de')
       .order('created_at', { ascending: false }).limit(1).maybeSingle();
 
     // KO-Kriterien aus dem Funnel einsammeln (Antwort-Optionen mit ko: true)

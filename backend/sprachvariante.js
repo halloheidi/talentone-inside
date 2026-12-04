@@ -15,6 +15,7 @@ import { callClaudeWithRetry, parseJsonContent } from './claude.js';
 import { fetchAsBuffer } from './storage.js';
 import { normalizeImageForOpenAI } from './imageops.js';
 import { FORMAT_DIMS } from './text-bloecke.js';
+import { glossarBlock, glossarVerstoesse } from './uebersetzungs-glossar.js';
 
 const CLAUDE_MODEL = 'claude-sonnet-4-6';
 const OPENAI_EDITS_API = 'https://api.openai.com/v1/images/edits';
@@ -37,7 +38,8 @@ export const SPRACHEN = {
 
 export function istSprache(code) { return !!SPRACHEN[code]; }
 
-function sprachBlock(sprache, kontext = {}) {
+// deText: deutscher Quelltext → nur relevante Glossar-Begriffe; null → ganzes Glossar.
+function sprachBlock(sprache, kontext = {}, deText = null) {
   const s = SPRACHEN[sprache];
   const ctx = [
     kontext.firmenname ? `Firma: "${kontext.firmenname}" (Name NIE übersetzen)` : '',
@@ -50,7 +52,32 @@ REGELN:
 ${s.regeln.map(r => `- ${r}`).join('\n')}
 - Firmennamen, Ortsnamen, Zahlen, Beträge, Uhrzeiten, URLs, E-Mails, Emojis unverändert lassen.
 - Keine Fakten hinzufügen oder weglassen.
+${glossarBlock(sprache, deText)}
 ${ctx ? `KONTEXT:\n${ctx}` : ''}`;
+}
+
+// Glossar-Nachkontrolle: hat die KI trotz Vorgabe eine verbotene Variante gewählt
+// (z. B. „trzynastka" für Weihnachtsgeld), wird das JSON EINMAL gezielt korrigiert.
+// Nur im Verstoßfall ein zweiter Aufruf. Liefert das (ggf. korrigierte) Objekt.
+async function glossarNachkontrolle({ sprache, deText, out }) {
+  const verstoesse = glossarVerstoesse(sprache, deText, JSON.stringify(out));
+  if (!verstoesse.length) return out;
+  console.warn(`[glossar] ${verstoesse.length} Verstoß/Verstöße: ${verstoesse.map(v => `${v.gefunden}→${v.ziel}`).join(', ')} — korrigiere`);
+  const prompt = `Korrigiere in diesem JSON NUR die folgenden Begriffe (Beugung an den Satz anpassen, sonst NICHTS ändern, Struktur und Schlüssel exakt gleich):
+${verstoesse.map(v => `- „${v.gefunden}" ersetzen durch „${v.ziel}" (deutsch: ${v.de})`).join('\n')}
+
+JSON:
+${JSON.stringify(out, null, 2)}
+
+Antworte NUR mit dem korrigierten JSON.`;
+  try {
+    const data = await callClaudeWithRetry({ model: CLAUDE_MODEL, max_tokens: 3000, messages: [{ role: 'user', content: prompt }] });
+    const neu = parseJsonContent(data);
+    return neu && typeof neu === 'object' ? neu : out;
+  } catch (err) {
+    console.warn('[glossar] Korrektur fehlgeschlagen — behalte Original:', err.message);
+    return out;
+  }
 }
 
 /**
@@ -63,7 +90,8 @@ export async function uebersetzeFelder({ felder, sprache, kontext = {} }) {
   const eingabe = Object.fromEntries(Object.entries(felder || {})
     .map(([k, v]) => [k, String(v ?? '')]).filter(([, v]) => v.trim()));
   if (!Object.keys(eingabe).length) return {};
-  const prompt = `${sprachBlock(sprache, kontext)}
+  const deText = Object.values(eingabe).join('\n');
+  const prompt = `${sprachBlock(sprache, kontext, deText)}
 
 Übersetze diese Texte aus einer Bild-Anzeige. Sie stehen in festen Textboxen — Platz ist knapp:
 - Gleiche Anzahl Zeilen wie das Original (Zeilenumbrüche \\n exakt beibehalten).
@@ -77,7 +105,7 @@ ${JSON.stringify(eingabe, null, 2)}
 
 Antworte NUR mit JSON, gleiche Schlüssel: { "<key>": "<übersetzung>" }`;
   const data = await callClaudeWithRetry({ model: CLAUDE_MODEL, max_tokens: 1500, messages: [{ role: 'user', content: prompt }] });
-  const out = parseJsonContent(data);
+  const out = await glossarNachkontrolle({ sprache, deText, out: parseJsonContent(data) });
   const res = {};
   for (const k of Object.keys(eingabe)) {
     const v = typeof out?.[k] === 'string' ? out[k].trim() : '';
@@ -113,7 +141,12 @@ Antworte NUR mit JSON:
       { type: 'text', text: prompt },
     ] }],
   });
-  const out = parseJsonContent(data);
+  let out = parseJsonContent(data);
+  // DE-Text kennen wir erst jetzt (aus dem Bild gelesen) → Nachkontrolle nur auf "uebersetzt".
+  if (out?.uebersetzt) {
+    const deText = JSON.stringify(out.de || {});
+    out = { ...out, uebersetzt: await glossarNachkontrolle({ sprache, deText, out: out.uebersetzt }) };
+  }
   const norm = (o) => ({
     hook: String(o?.hook || '').trim(),
     stelle: String(o?.stelle || '').trim(),
@@ -259,7 +292,8 @@ export async function entferneTexteAusBild({ bildUrl, format, methode = 'entfern
  */
 export async function uebersetzeAdcopy({ adcopy, sprache, kontext = {} }) {
   const ueberschriften = Array.isArray(adcopy?.ueberschriften) ? adcopy.ueberschriften.map(u => String(u ?? '')) : [];
-  const prompt = `${sprachBlock(sprache, kontext)}
+  const deText = [adcopy?.text || '', ...ueberschriften].join('\n');
+  const prompt = `${sprachBlock(sprache, kontext, deText)}
 
 Übersetze diese Meta-Ad-Copy. Absätze, Emojis, Aufzählungszeichen und Links exakt an ihrer Stelle lassen.
 - "text" = Primärtext (darf etwas länger werden als Deutsch).
@@ -270,7 +304,7 @@ ${JSON.stringify({ text: adcopy?.text || '', ueberschriften }, null, 2)}
 
 Antworte NUR mit JSON: { "text": "", "ueberschriften": [] }`;
   const data = await callClaudeWithRetry({ model: CLAUDE_MODEL, max_tokens: 3000, messages: [{ role: 'user', content: prompt }] });
-  const out = parseJsonContent(data);
+  const out = await glossarNachkontrolle({ sprache, deText, out: parseJsonContent(data) });
   const text = String(out?.text || '').trim() || adcopy?.text || '';
   const u = Array.isArray(out?.ueberschriften) ? out.ueberschriften.map(x => String(x ?? '').trim()) : [];
   return { text, ueberschriften: ueberschriften.map((orig, i) => (orig.trim() ? (u[i] || orig) : '')) };

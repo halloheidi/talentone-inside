@@ -15,6 +15,7 @@ import LayoutVorlageModal from '../../components/LayoutVorlageModal.jsx';
 import AnimierenModal from '../../components/AnimierenModal.jsx';
 import UebersetzungModal from '../../components/UebersetzungModal.jsx';
 import { FreigabeBadge, istGesperrt } from '../../components/FreigabeBadge.jsx';
+import { ZielFunnelHinweis } from '../../components/FunnelSprache.jsx';
 
 // Mini-Schema-Thumbnails der deterministischen Layout-Vorlagen (rein CSS, kein Asset).
 const LAYOUT_VORLAGEN_META = [
@@ -114,6 +115,11 @@ export default function JobCreatives() {
   const [showArchived, setShowArchived] = useState(false);
   // Sprachvariante: Galerie-Filter + laufende Übersetzung (Hintergrund-Lauf am Server).
   const [sprachFilter, setSprachFilter] = useState('de');
+  // Funnels je Sprache (für „Ziel-Funnel: …"-Hinweis beim PL-Set).
+  const [funnelListe, setFunnelListe] = useState([]);
+  useEffect(() => {
+    api(`/funnels?job_id=${job.id}`).then(r => setFunnelListe(r.funnels || [])).catch(() => setFunnelListe([]));
+  }, [job.id]);
   const [zielSprache, setZielSprache] = useState('pl');
   const [sprachLauf, setSprachLauf] = useState(null);
   const [uebersetzungTarget, setUebersetzungTarget] = useState(null);
@@ -1352,6 +1358,9 @@ export default function JobCreatives() {
                 ))}
               </div>
             )}
+            {/* Ziel-Funnel je Sprachfassung (nicht für DE — der ist der Standard-Funnel). */}
+            {!showArchived && (sprachFilter === 'alle' ? sprachen.filter(sp => sp !== 'de') : (sprachFilter !== 'de' ? [sprachFilter] : []))
+              .map(sp => <ZielFunnelHinweis key={sp} sprache={sp} funnels={funnelListe} agentur={kunde?.agentur} />)}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <button
