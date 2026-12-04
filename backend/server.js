@@ -62,6 +62,8 @@ import { startUploadBenachrichtigungScheduler } from './upload-benachrichtigung.
 import { startBestandskundenScheduler } from './bestandskunden-sync.js';
 import { startQontoScheduler } from './qonto.js';
 import { startSslWatchdogScheduler } from './ssl-watchdog.js';
+import { nimmOffeneLaeufeAuf } from './laeufe.js';
+import laeufeRouter from './routes/laeufe.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -110,6 +112,7 @@ app.use('/api/gmail', gmailRouter);
 app.use('/api/kunden', requireAuth, kundenRouter);
 app.use('/api/jobs', requireAuth, jobsRouter);
 app.use('/api/creatives', requireAuth, creativesRouter);
+app.use('/api/laeufe', requireAuth, laeufeRouter);
 app.use('/api/adcopies', requireAuth, adcopiesRouter);
 app.use('/api/reel', requireAuth, reelRouter);
 app.use('/api/funnels', requireAuth, funnelsRouter);
@@ -236,6 +239,9 @@ app.listen(PORT, () => {
   startBestandskundenScheduler();
   startQontoScheduler();
   startSslWatchdogScheduler();
+  // Hintergrund-Läufe (Übersetzung/Creatives), die ein Deploy/Neustart unterbrochen hat,
+  // wieder aufnehmen — kurz verzögert, damit der Server erst sauber steht.
+  setTimeout(() => nimmOffeneLaeufeAuf().catch(err => console.error('[laeufe] wiederaufnahme:', err.message)), 15_000);
   ensureBucket('brand-assets', { isPublic: false }).catch(err => console.warn('[storage] bucket create:', err.message));
   // Creatives-Bucket: 200 MB (Video-Reels via Direct-Upload) + erlaubte MIME-Typen (inkl. .mov).
   ensureBucket('talentone-creatives', {

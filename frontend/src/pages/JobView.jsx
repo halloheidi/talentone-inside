@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useParams, useSearchParams, useNavigate } from '
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import PageContainer from '../components/PageContainer.jsx';
+import { StellenLaufBadges } from '../components/LaufBadges.jsx';
 import { effektiveGarantie, garantieBadge } from '../lib/garantie.js';
 
 const JobContext = createContext(null);
@@ -930,6 +931,7 @@ export default function JobView() {
       {/* Operative Leiste: Werbekosten-Badge + Monatsbudget (Vertrag/Status → eigener Tab) */}
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
         <WerbekostenBadge projekt={projekt} onSaved={setProjekt} />
+        <StellenLaufBadges jobId={job.id} />
         {projekt && <MonatsbudgetInput projekt={projekt} meta={meta} onSaved={reload} />}
       </div>
 

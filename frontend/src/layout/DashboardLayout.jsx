@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { TopbarLaeufe } from '../components/LaufBadges.jsx';
 import { Link, NavLink, Outlet, useMatch, useParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth.jsx';
 import { api } from '../lib/api.js';
@@ -184,6 +185,7 @@ export default function DashboardLayout() {
       <main className="main">
         <header className="topbar">
           <div className="topbar-spacer" />
+          <TopbarLaeufe />
           <div className="topbar-user">
             <div className="avatar">{(user?.email || '?').slice(0, 1).toUpperCase()}</div>
             <div className="user-meta">

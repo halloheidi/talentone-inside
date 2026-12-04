@@ -163,6 +163,7 @@ export default function JobCreativesV2() {
         if (mode === 'ki') body.motiv = motiv;
         if (mode === 'foto') body.foto_id = fotoId;
         await api('/creatives/generate', { method: 'POST', body });
+        window.dispatchEvent(new Event('lauf-gestartet'));
         setMsg('Generierung gestartet — Ergebnisse erscheinen automatisch unten (Galerie wird aktualisiert).');
         pollResults();
       }

@@ -369,6 +369,7 @@ export default function JobCreatives() {
     try {
       const res = await api('/creatives/uebersetzen', { method: 'POST', body: { job_id: job.id, sprache: zielSprache } });
       if (!res.gestartet) { alert(res.hinweis || 'Nichts zu tun.'); return; }
+      window.dispatchEvent(new Event('lauf-gestartet'));
       setSprachLauf(res.status);
       setSprachFilter(zielSprache);
       setTimeout(pollSprachLauf, 4000);
@@ -635,6 +636,7 @@ export default function JobCreatives() {
         ? { job_id: job.id, mode, varianten, formats: genFormats, foto_id: fotoId, spruch: trimmedSpruch, stilvorlage_id: stilvorlageId || undefined, logo_auf_kleidung: logoAufKleidungGen, logo_kleidung_modus: logoKleidungModusGen, ...ci }
         : { job_id: job.id, mode: 'overlay', varianten, formats: genFormats, spruch: trimmedSpruch, benefits: Array.isArray(job.benefits) ? job.benefits.filter(Boolean) : [] };
       const res = await api('/creatives/generate', { method: 'POST', body });
+      window.dispatchEvent(new Event('lauf-gestartet'));
       const exp = res.expected || varianten * (genFormats.length || 2);
       setExpected(exp);
       startPolling(baseline, exp);
@@ -1405,6 +1407,14 @@ export default function JobCreatives() {
                   title="Sprachvariante aller deutschen Creatives erzeugen (Originale bleiben unverändert)">
                   {sprachLauf?.laeuft ? `Übersetze… ${sprachLauf.fertig}/${sprachLauf.gesamt}` : '🌐 Übersetzen nach …'}
                 </button>
+                {sprachLauf?.laeuft && sprachLauf.lauf_id && (
+                  <button className="btn-ghost btn-sm" title="Übersetzung abbrechen (wird nicht wieder aufgenommen)"
+                    onClick={async () => {
+                      if (!confirm(`Übersetzung abbrechen? Stand ${sprachLauf.fertig}/${sprachLauf.gesamt}. Das laufende Bild wird noch fertig, danach startet kein weiteres.`)) return;
+                      try { await api(`/laeufe/${sprachLauf.lauf_id}/abbrechen`, { method: 'POST' }); window.dispatchEvent(new Event('lauf-gestartet')); pollSprachLauf(); }
+                      catch (err) { alert('Abbrechen fehlgeschlagen: ' + err.message); }
+                    }}>✕ Abbrechen</button>
+                )}
               </span>
             )}
             {!showArchived && (

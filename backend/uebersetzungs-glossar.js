@@ -27,8 +27,8 @@ export const GLOSSAR = {
     { de: 'betriebliche Altersvorsorge', ziel: 'zakładowy program emerytalny' },
     { de: 'vermögenswirksame Leistungen', ziel: 'dopłaty do oszczędzania (VL)' },
     // Fahrzeug & Ausstattung
-    { de: 'Firmenwagen', ziel: 'auto służbowe', nicht: ['samochód firmowy'] },
-    { de: 'Firmenfahrzeug', ziel: 'auto służbowe', nicht: ['samochód firmowy'] },
+    { de: 'Firmenwagen', ziel: 'samochód służbowy', nicht: ['auto służbowe', 'samochód firmowy', 'auto firmowe'] },
+    { de: 'Firmenfahrzeug', ziel: 'samochód służbowy', nicht: ['auto służbowe', 'samochód firmowy', 'auto firmowe'] },
     { de: 'Privatnutzung', ziel: 'do użytku prywatnego' },
     { de: 'Tankkarte', ziel: 'karta paliwowa' },
     { de: 'Arbeitskleidung', ziel: 'odzież robocza' },

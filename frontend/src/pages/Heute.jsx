@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import PageContainer from '../components/PageContainer.jsx';
 import MailSlideOver from '../components/MailSlideOver.jsx';
+import { HeuteLaeufe } from '../components/LaufBadges.jsx';
 import { getStartView, setStartView } from '../lib/startview.js';
 
 const kontoTag = (email) => (email || '').split('@')[1]?.split('.')[0] || '';
@@ -317,6 +318,7 @@ export default function Heute() {
         {error && <div className="alert alert-error">{error}</div>}
 
         {/* Festes Kachelraster */}
+        <HeuteLaeufe />
         <div className="heute-grid" style={{ gridTemplateRows: window.innerWidth > 980 ? `repeat(${rows}, minmax(0,1fr))` : 'none' }}>
           {visible.map(id => {
             const def = TILE_DEFS.find(t => t.id === id);

@@ -29,6 +29,7 @@ import { higgsfieldKonfiguriert } from '../higgsfield.js';
 import { erzeugeAnimiertesCreative } from '../animate.js';
 import { identitaet } from '../identitaet.js';
 import { SPRACHEN, istSprache, uebersetzeFelder, liesUndUebersetzeKi, entferneTexteAusBild, laengenWarnungen, findeGesichter, textSchluessel, aufZeilen } from '../sprachvariante.js';
+import { registriereLaufTyp, starteLauf, aktiverLauf, letzterLauf, aktualisiereLauf, beendeLauf, fuehreAus, istBeendet } from '../laeufe.js';
 
 // Lädt den Kunden eines Jobs und wendet die neutrale Identität an, falls die Stelle anonym ist.
 // EINE Quelle für alle Creative-/Overlay-/Prompt-Stellen — so leakt keine echte Kundenidentität
@@ -441,12 +442,12 @@ router.post('/spruch-verbessern', async (req, res) => {
   }
 });
 
-/* POST /api/creatives/generate  body: { job_id, motiv, varianten?: 1-3 }
-   Antwortet SOFORT mit 202 + erwarteter Bilderzahl. Die eigentliche Generierung
-   läuft im Hintergrund (gpt-image-2 dauert pro Bild 30-90s, Traefik-Timeout ~180s).
-   Frontend pollt /api/creatives?job_id=… und merkt am Anstieg, wenn fertig. */
-router.post('/generate', async (req, res) => {
-  const { job_id, motiv, varianten = 1, mode = 'ki', personenfoto_id, foto_id, spruch, stilvorlage_id, benefits, logo_auf_kleidung, logo_kleidung_modus, formats, text_stil, ci_farben_strikt } = req.body || {};
+/* Creative-Generierung als DB-Lauf (talentone_laeufe, typ 'creatives').
+   Vorbereitung (Validierung, Job/Kunde, Referenzbilder, Stilvorlage) ist eine
+   eigene Funktion, damit ein wieder aufgenommener Lauf denselben Kontext aus den
+   gespeicherten params neu aufbaut. */
+async function bereiteGenerierungVor(body) {
+  const { job_id, motiv, varianten = 1, mode = 'ki', personenfoto_id, foto_id, spruch, stilvorlage_id, benefits, logo_auf_kleidung, logo_kleidung_modus, formats, text_stil, ci_farben_strikt } = body || {};
   // Ausgabeformate (Mehrfachauswahl): 1:1 / 4:5 / 9:16. Default = quadrat + story.
   const FORMAT_KEYS = ['quadrat', 'feed', 'story'];
   const selFormats = (Array.isArray(formats) ? formats.filter(f => FORMAT_KEYS.includes(f)) : []);
@@ -455,17 +456,17 @@ router.post('/generate', async (req, res) => {
   const logoAufKleidung = logo_auf_kleidung === true || willLogoImMotiv(motiv || '');
   // Modus: 'icon' = nur Bildzeichen; sonst 'voll' (komplettes Logo inkl. Schriftzug).
   const logoModus = logo_kleidung_modus === 'icon' ? 'icon' : 'voll';
-  console.log(`[generate] body keys=[${Object.keys(req.body || {}).join(',')}] mode=${mode} job_id=${job_id?.slice(0,8)} personenfoto_id=${personenfoto_id?.slice(0,8) || '–'} foto_id=${foto_id?.slice(0,8) || '–'} varianten=${varianten} spruch="${(spruch||'').slice(0,40)}"`);
-  if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
-  if (!['ki', 'foto', 'overlay'].includes(mode)) return res.status(400).json({ error: 'mode muss "ki", "foto" oder "overlay" sein.' });
-  if (mode === 'ki' && !motiv?.trim()) return res.status(400).json({ error: 'motiv ist Pflicht in Modus "ki".' });
-  if (mode === 'foto' && !foto_id) return res.status(400).json({ error: 'foto_id ist Pflicht in Modus "foto".' });
-  if (mode === 'overlay' && !spruch?.trim()) return res.status(400).json({ error: 'spruch ist Pflicht in Modus "overlay".' });
+  console.log(`[generate] body keys=[${Object.keys(body || {}).join(',')}] mode=${mode} job_id=${job_id?.slice(0,8)} personenfoto_id=${personenfoto_id?.slice(0,8) || '–'} foto_id=${foto_id?.slice(0,8) || '–'} varianten=${varianten} spruch="${(spruch||'').slice(0,40)}"`);
+  if (!job_id) return { status: 400, error: 'job_id ist Pflicht.' };
+  if (!['ki', 'foto', 'overlay'].includes(mode)) return { status: 400, error: 'mode muss "ki", "foto" oder "overlay" sein.' };
+  if (mode === 'ki' && !motiv?.trim()) return { status: 400, error: 'motiv ist Pflicht in Modus "ki".' };
+  if (mode === 'foto' && !foto_id) return { status: 400, error: 'foto_id ist Pflicht in Modus "foto".' };
+  if (mode === 'overlay' && !spruch?.trim()) return { status: 400, error: 'spruch ist Pflicht in Modus "overlay".' };
   const n = Math.min(Math.max(parseInt(varianten, 10) || 1, 1), 3);
 
   // Job + Kunde vorab laden, damit Validation-Fehler sofort kommen.
   const { data: job, error: jE } = await supabase.from('talentone_jobs').select('*').eq('id', job_id).single();
-  if (jE || !job) return res.status(404).json({ error: 'Job nicht gefunden.' });
+  if (jE || !job) return { status: 404, error: 'Job nicht gefunden.' };
   const { data: kundeEcht } = await supabase.from('talentone_kunden').select('*').eq('id', job.kunde_id).single();
   // Anonyme Stelle: neutrale Identität statt echtem Kunden in alle Overlays/Prompts/Logo-Platte.
   const kunde = identitaet(job, kundeEcht);
@@ -485,7 +486,7 @@ router.post('/generate', async (req, res) => {
     const { data: ref } = await supabase
       .from('talentone_referenzbilder').select('bild_url, beschreibung, kunde_freigabe').eq('id', refRowId).maybeSingle();
     if (ref?.kunde_freigabe === 'nein') {  // vom Kunden gesperrtes Foto nie an KI übergeben
-      return res.status(403).json({ error: 'Dieses Foto hat der Kunde gesperrt und darf nicht verwendet werden.' });
+      return { status: 403, error: 'Dieses Foto hat der Kunde gesperrt und darf nicht verwendet werden.' };
     }
     if (ref?.bild_url) referenceImages.push({
       url: ref.bild_url, name: mode === 'foto' ? 'hintergrund' : 'person',
@@ -494,7 +495,7 @@ router.post('/generate', async (req, res) => {
   }
 
   if (mode === 'foto' && !referenceImages.some(r => !r.isLogo)) {
-    return res.status(404).json({ error: 'Hintergrund-Foto nicht gefunden.' });
+    return { status: 404, error: 'Hintergrund-Foto nicht gefunden.' };
   }
 
   // Stilvorlage laden (optional). Wenn keine gewählt: default = "Job-Block unten"
@@ -516,95 +517,103 @@ router.post('/generate', async (req, res) => {
     referenceImages.push({ url: stilvorlage.vorschau_url, name: 'stilbeispiel', isLogo: false, isStyle: true });
   }
 
+  return { ctx: { job_id, job, kunde, motiv, mode, n, zielFormate, referenceImages, spruch, stilvorlage, logoAufKleidung, logoModus, strikt, textStil, benefits } };
+}
+
+/* Ausführer: jede fertige Variante wird SOFORT gespeichert (vorher erst nach allen
+   Varianten — ein Neustart warf bezahlte Bilder weg). ergebnis.varianten_fertig zählt
+   mit; bei Wiederaufnahme werden nur die fehlenden Varianten erzeugt. */
+async function fuehreGenerierungAus(lauf) {
+  const vor = await bereiteGenerierungVor(lauf.params || {});
+  if (vor.error) throw new Error(vor.error);
+  const { job_id, job, kunde, motiv, mode, n, zielFormate, referenceImages, spruch, stilvorlage, logoAufKleidung, logoModus, strikt, textStil, benefits } = vor.ctx;
+  const ergebnis = { varianten_fertig: 0, creative_ids: [], ...(lauf.ergebnis || {}) };
+  let fertig = lauf.fertig || 0;
+  const fehler = [];
+  const rest = Math.max(n - ergebnis.varianten_fertig, 0);
+  const refSummary = referenceImages.map(r => r.isLogo ? 'logo' : (mode === 'foto' ? 'hintergrund' : 'person')).join('+') || 'keine';
+  console.log(`[generate-bg] job ${job_id.slice(0,8)} mode=${mode} varianten=${rest}/${n} formate=${zielFormate.join('+')} refs=${refSummary} lauf=${lauf.id.slice(0,8)}`);
+
+  const speichere = async (rows) => {
+    if (!rows.length) return;
+    const { data, error: insErr } = await supabase.from('talentone_creatives').insert(rows).select('id');
+    if (insErr) throw new Error(`DB-Insert fehlgeschlagen: ${insErr.message}`);
+    fertig += rows.length;
+    ergebnis.varianten_fertig += 1;
+    ergebnis.creative_ids.push(...(data || []).map(d => d.id));
+    await aktualisiereLauf(lauf.id, { fertig, ergebnis, fehler });
+  };
+
+  const eineVariante = async () => {
+    // Im Tool abgebrochen → keine neue Variante mehr anfangen (laufende werden noch gespeichert).
+    if (await istBeendet(lauf.id)) return;
+    try {
+      if (mode === 'overlay') {
+        const overlays = await generateOverlays({
+          job, kunde, spruch,
+          benefits: Array.isArray(benefits) && benefits.length ? benefits : null,
+          formats: zielFormate.map(f => f === 'quadrat' ? '1:1' : f === 'feed' ? '4:5' : '9:16'),
+        });
+        const rows = overlays.map(o => ({
+          job_id,
+          format: o.format === '1:1' ? 'quadrat' : o.format === '4:5' ? 'feed' : 'story',
+          typ: 'overlay', bild_url: o.bild_url, status: 'fertig',
+          prompt: `Overlay · Hook: "${spruch}"`,
+        }));
+        if (!rows.length) throw new Error('Kein Overlay konnte gerendert werden.');
+        await speichere(rows);
+        return;
+      }
+      const v = await generateVariant({ job, kunde, motiv, mode, referenceImages, spruch, stilvorlage, logoAufKleidung, logoModus, formats: zielFormate, strikt, textStil });
+      if (v.errors?.length) { console.warn(`[generate-bg] Teilfehler:`, v.errors); fehler.push(...v.errors.map(e => ({ fehler: String(e?.message || e).slice(0, 300) }))); }
+      const rows = (v.ok || []).map(({ format, bildUrl, prompt, bildOhneLogoUrl, logoPosition, logoWeisseFlaeche, strikt: st, textStil: ts, renderSpec }) => ({
+        job_id, format, typ: 'bild', bild_url: bildUrl,
+        bild_ohne_logo_url: bildOhneLogoUrl || null,
+        prompt, status: 'fertig',
+        logo_position: logoPosition || null,
+        logo_weisse_flaeche: logoWeisseFlaeche !== false,
+        stilvorlage_id: stilvorlage?.id || null,
+        ci_farben_strikt: st ? true : null,
+        text_stil: ts || null,
+        render_spec: renderSpec || null,
+      }));
+      if (rows.length) await speichere(rows);
+      else await aktualisiereLauf(lauf.id, { fehler });
+    } catch (err) {
+      console.error(`[generate-bg] Variante:`, err.message);
+      fehler.push({ fehler: String(err.message || err).slice(0, 300) });
+      await aktualisiereLauf(lauf.id, { fehler });
+    }
+  };
+  // Overlay sequenziell (Chromium), KI-Varianten parallel wie bisher.
+  if (mode === 'overlay') { for (let i = 0; i < rest; i++) await eineVariante(); }
+  else await Promise.all(Array.from({ length: rest }).map(eineVariante));
+
+  if (fertig > 0) console.log(`[generate-bg] ${fertig} Creative(s) für job ${job_id} fertig.`);
+  else { console.error(`[generate-bg] Alle Bilder fehlgeschlagen für job ${job_id}`); recordGenError(job_id, fehler[0]?.fehler || 'Alle Generierungsversuche fehlgeschlagen'); }
+  await beendeLauf(lauf.id, { fertig, fehler, ergebnis });
+}
+registriereLaufTyp('creatives', fuehreGenerierungAus);
+
+/* POST /api/creatives/generate  body: { job_id, motiv, varianten?: 1-3 }
+   Antwortet SOFORT mit 202 + erwarteter Bilderzahl. Die eigentliche Generierung
+   läuft im Hintergrund als DB-Lauf (gpt-image-2 dauert pro Bild 30-90s, Traefik-
+   Timeout ~180s) und übersteht Deploys/Neustarts. Frontend pollt /api/creatives?job_id=…
+   und /api/laeufe?job_id=…. */
+router.post('/generate', async (req, res) => {
+  const body = req.body || {};
+  const vor = await bereiteGenerierungVor(body);
+  if (vor.error) return res.status(vor.status || 400).json({ error: vor.error });
+  const { job_id, n, zielFormate } = vor.ctx;
   const expected = n * zielFormate.length; // jede Variante × gewählte Formate
   // Alte Fehlermeldung clearen damit das Frontend nicht den Fehler vom letzten Run sieht
   clearGenError(job_id);
-  res.status(202).json({ accepted: true, expected, message: 'Generierung gestartet — Bilder erscheinen automatisch in der Galerie.' });
-
-  // ── Overlay-Modus laeuft komplett getrennt (kein OpenAI, kein KI-Bild) ──
-  if (mode === 'overlay') {
-    (async () => {
-      console.log(`[generate-bg] job ${job_id.slice(0,8)} mode=overlay varianten=${n}`);
-      try {
-        const allRows = [];
-        for (let i = 0; i < n; i++) {
-          const overlays = await generateOverlays({
-            job, kunde, spruch,
-            benefits: Array.isArray(benefits) && benefits.length ? benefits : null,
-            formats: zielFormate.map(f => f === 'quadrat' ? '1:1' : f === 'feed' ? '4:5' : '9:16'),
-          });
-          for (const o of overlays) {
-            allRows.push({
-              job_id,
-              format: o.format === '1:1' ? 'quadrat' : o.format === '4:5' ? 'feed' : 'story',
-              typ: 'overlay',
-              bild_url: o.bild_url,
-              status: 'fertig',
-              prompt: `Overlay · Hook: "${spruch}"`,
-            });
-          }
-        }
-        if (allRows.length) {
-          const { error: insErr } = await supabase.from('talentone_creatives').insert(allRows);
-          if (insErr) recordGenError(job_id, `DB-Insert fehlgeschlagen: ${insErr.message}`);
-          else console.log(`[generate-bg] ${allRows.length} Overlay(s) fuer job ${job_id} fertig.`);
-        } else {
-          recordGenError(job_id, 'Kein Overlay konnte gerendert werden.');
-        }
-      } catch (err) {
-        console.error('[generate-bg overlay]', err);
-        recordGenError(job_id, err);
-      }
-    })().catch(err => {
-      console.error('[generate-bg overlay uncaught]', err);
-      recordGenError(job_id, err);
-    });
-    return;
-  }
-
-  // Hintergrund-Job
-  (async () => {
-    const refSummary = referenceImages.map(r => r.isLogo ? 'logo' : (mode === 'foto' ? 'hintergrund' : 'person')).join('+') || 'keine';
-    console.log(`[generate-bg] job ${job_id.slice(0,8)} mode=${mode} varianten=${n} expected=${expected} refs=${refSummary}`);
-    try {
-      const variantResults = await Promise.all(
-        Array.from({ length: n }).map(() => generateVariant({ job, kunde, motiv, mode, referenceImages, spruch, stilvorlage, logoAufKleidung, logoModus, formats: zielFormate, strikt, textStil })),
-      );
-      const allOk = variantResults.flatMap(v => v.ok);
-      const allErrors = variantResults.flatMap(v => v.errors);
-      if (allErrors.length) console.warn(`[generate-bg] Teilfehler:`, allErrors);
-
-      if (allOk.length > 0) {
-        const rows = allOk.map(({ format, bildUrl, prompt, bildOhneLogoUrl, logoPosition, logoWeisseFlaeche, strikt: st, textStil: ts, renderSpec }) => ({
-          job_id, format, typ: 'bild', bild_url: bildUrl,
-          bild_ohne_logo_url: bildOhneLogoUrl || null,
-          prompt, status: 'fertig',
-          logo_position: logoPosition || null,
-          logo_weisse_flaeche: logoWeisseFlaeche !== false,
-          stilvorlage_id: stilvorlage?.id || null,
-          ci_farben_strikt: st ? true : null,
-          text_stil: ts || null,
-          render_spec: renderSpec || null,
-        }));
-        const { error: insErr } = await supabase.from('talentone_creatives').insert(rows);
-        if (insErr) {
-          console.error(`[generate-bg] DB-Insert: ${insErr.message}`);
-          recordGenError(job_id, `DB-Insert fehlgeschlagen: ${insErr.message}`);
-        } else {
-          console.log(`[generate-bg] ${allOk.length} Creative(s) für job ${job_id} fertig.`);
-        }
-      } else {
-        console.error(`[generate-bg] Alle Bilder fehlgeschlagen für job ${job_id}`);
-        recordGenError(job_id, allErrors[0] || 'Alle Generierungsversuche fehlgeschlagen');
-      }
-    } catch (err) {
-      console.error(`[generate-bg] Fehler:`, err.message);
-      recordGenError(job_id, err);
-    }
-  })().catch(err => {
-    console.error('[generate-bg] uncaught:', err);
-    recordGenError(job_id, err);
-  });
+  let lauf;
+  try {
+    lauf = await starteLauf({ job_id, typ: 'creatives', gesamt: expected, params: body, gestartet_von: req.user?.email || null });
+  } catch (err) { return res.status(500).json({ error: err.message }); }
+  res.status(202).json({ accepted: true, expected, lauf_id: lauf.id, message: 'Generierung gestartet — Bilder erscheinen automatisch in der Galerie.' });
+  fuehreAus(lauf);
 });
 
 /* ═══════════════ Deterministische Layout-Vorlagen (A/B) ═══════════════
@@ -1558,7 +1567,6 @@ router.post('/:id/edit-apply', async (req, res) => {
      (Hook oben + Info-Block unten) + Logo. Ergebnis hat render_spec → editierbar.
    Alles bleibt Entwurf (kein Upload zu Meta o. ä.). */
 
-const uebersetzungsLaeufe = new Map(); // job_id → { sprache, gesamt, fertig, fehler[], laeuft, gestartet }
 
 function sprachKontext(job, kunde) {
   return { firmenname: kunde?.firmenname || '', stelle: job?.stelle || '', region: job?.region || '' };
@@ -1724,22 +1732,74 @@ async function erzeugeSprachvariante({ original, job, kunde, sprache, methode = 
   return data;
 }
 
+/* Übersetzungslauf als DB-Lauf (talentone_laeufe, typ 'uebersetzung').
+   params: { sprache, methode, creative_ids: [DE-Originale] }. Idempotent: Originale,
+   die schon eine Fassung in der Sprache haben, werden übersprungen; ein textfreies
+   Basisbild aus einem abgebrochenen Versuch wird wiederverwendet (vorhandeneSprachBasis).
+   Läuft nach einem Neustart über nimmOffeneLaeufeAuf() weiter. */
+async function fuehreUebersetzungAus(lauf) {
+  const { sprache, methode = 'entfernen', creative_ids = [] } = lauf.params || {};
+  const { data: job } = await supabase.from('talentone_jobs').select('*').eq('id', lauf.job_id).maybeSingle();
+  if (!job) throw new Error('Job nicht gefunden.');
+  const kunde = await ladeIdentitaet(job);
+  const { data: originale } = await supabase.from('talentone_creatives').select('*').in('id', creative_ids);
+  const byId = new Map((originale || []).map(c => [c.id, c]));
+  const vorhandeneFassungen = async () => {
+    const { data } = await supabase.from('talentone_creatives').select('original_id')
+      .eq('job_id', lauf.job_id).eq('sprache', sprache).eq('archiviert', false).in('original_id', creative_ids);
+    return new Set((data || []).map(v => v.original_id));
+  };
+  const schon = await vorhandeneFassungen();
+  const gesamt = creative_ids.length;
+  let fertig = creative_ids.filter(id => schon.has(id)).length;
+  const fehler = [];
+  await aktualisiereLauf(lauf.id, { fertig, gesamt, fehler: [] });
+  // sequenziell: parallele Chromium-Renders mit großen Basisbildern liefen auf dem VPS in Timeouts
+  for (const id of creative_ids) {
+    if (schon.has(id)) continue;
+    if (await istBeendet(lauf.id)) { console.log(`[uebersetzen] lauf ${lauf.id.slice(0, 8)} abgebrochen bei ${fertig}/${gesamt}.`); break; }
+    const c = byId.get(id);
+    if (!c || c.archiviert || !c.bild_url) { fehler.push({ creative_id: id, fehler: 'Original nicht mehr vorhanden oder archiviert.' }); continue; }
+    try {
+      await erzeugeSprachvariante({ original: c, job, kunde, sprache, methode });
+      fertig++;
+    } catch (err) {
+      console.error(`[uebersetzen] ${id.slice(0, 8)}:`, err.message);
+      fehler.push({ creative_id: id, fehler: friendlyOpenAIError(err) });
+    }
+    await aktualisiereLauf(lauf.id, { fertig, fehler });
+  }
+  console.log(`[uebersetzen] job ${lauf.job_id.slice(0, 8)} ${sprache}: ${fertig}/${gesamt} fertig, ${fehler.length} Fehler.`);
+  await beendeLauf(lauf.id, { fertig, gesamt, fehler });
+}
+registriereLaufTyp('uebersetzung', fuehreUebersetzungAus);
+
+// Kompatible Statusform fürs Frontend (vorher In-Memory-Objekt).
+function uebersetzungsStatus(lauf) {
+  if (!lauf) return null;
+  return {
+    lauf_id: lauf.id, status: lauf.status, sprache: lauf.params?.sprache || null,
+    gesamt: lauf.gesamt, fertig: lauf.fertig, fehler: Array.isArray(lauf.fehler) ? lauf.fehler : [],
+    laeuft: lauf.status === 'laeuft', gestartet: lauf.created_at, beendet: lauf.beendet_at || null,
+  };
+}
+
 /* POST /api/creatives/uebersetzen  body: { job_id, sprache='pl', creative_ids?, methode? }
-   Startet den Hintergrund-Lauf; Status über GET /uebersetzen-status. Bereits
-   vorhandene Varianten (gleiches Original + Sprache) werden übersprungen. */
+   Legt einen DB-Lauf an und startet ihn im Hintergrund; Status über GET
+   /uebersetzen-status bzw. /api/laeufe. Bereits vorhandene Varianten (gleiches
+   Original + Sprache) werden übersprungen. Übersteht Deploys/Neustarts. */
 router.post('/uebersetzen', async (req, res) => {
   const { job_id, sprache = 'pl', creative_ids, methode = 'entfernen' } = req.body || {};
   if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
   if (!istSprache(sprache)) return res.status(400).json({ error: `Sprache „${sprache}" wird nicht unterstützt.` });
   if (!['entfernen', 'neu'].includes(methode)) return res.status(400).json({ error: 'methode muss "entfernen" oder "neu" sein.' });
-  const lauf = uebersetzungsLaeufe.get(job_id);
-  if (lauf?.laeuft) return res.status(409).json({ error: 'Für diese Stelle läuft bereits eine Übersetzung.', status: lauf });
+  const laufend = await aktiverLauf(job_id, 'uebersetzung');
+  if (laufend) return res.status(409).json({ error: 'Für diese Stelle läuft bereits eine Übersetzung.', status: uebersetzungsStatus(laufend) });
 
-  const { data: job } = await supabase.from('talentone_jobs').select('*').eq('id', job_id).maybeSingle();
+  const { data: job } = await supabase.from('talentone_jobs').select('id').eq('id', job_id).maybeSingle();
   if (!job) return res.status(404).json({ error: 'Job nicht gefunden.' });
-  const kunde = await ladeIdentitaet(job);
 
-  let q = supabase.from('talentone_creatives').select('*').eq('job_id', job_id).eq('archiviert', false)
+  let q = supabase.from('talentone_creatives').select('id, bild_url').eq('job_id', job_id).eq('archiviert', false)
     .eq('sprache', 'de').eq('status', 'fertig').eq('typ', 'bild');
   if (Array.isArray(creative_ids) && creative_ids.length) q = q.in('id', creative_ids);
   const { data: kandidaten, error } = await q.order('created_at', { ascending: true });
@@ -1750,33 +1810,18 @@ router.post('/uebersetzen', async (req, res) => {
   const offen = (kandidaten || []).filter(c => !schon.has(c.id) && c.bild_url);
   if (!offen.length) return res.status(200).json({ gestartet: false, hinweis: 'Keine offenen Creatives — alle haben schon eine Fassung in dieser Sprache.', uebersprungen: schon.size });
 
-  const status = { sprache, gesamt: offen.length, fertig: 0, fehler: [], laeuft: true, gestartet: new Date().toISOString() };
-  uebersetzungsLaeufe.set(job_id, status);
-  res.status(202).json({ gestartet: true, status, uebersprungen: (kandidaten || []).length - offen.length });
-
-  (async () => {
-    const queue = [...offen];
-    const worker = async () => {
-      while (queue.length) {
-        const c = queue.shift();
-        try {
-          await erzeugeSprachvariante({ original: c, job, kunde, sprache, methode });
-          status.fertig++;
-        } catch (err) {
-          console.error(`[uebersetzen] ${c.id.slice(0, 8)}:`, err.message);
-          status.fehler.push({ creative_id: c.id, fehler: friendlyOpenAIError(err) });
-        }
-      }
-    };
-    await worker(); // sequenziell: parallele Chromium-Renders mit großen Basisbildern liefen auf dem VPS in Timeouts
-    status.laeuft = false;
-    console.log(`[uebersetzen] job ${job_id.slice(0, 8)} ${sprache}: ${status.fertig}/${status.gesamt} fertig, ${status.fehler.length} Fehler.`);
-  })().catch(err => { status.laeuft = false; status.fehler.push({ fehler: err.message }); });
+  let lauf;
+  try {
+    lauf = await starteLauf({ job_id, typ: 'uebersetzung', gesamt: offen.length,
+      params: { sprache, methode, creative_ids: offen.map(c => c.id) }, gestartet_von: req.user?.email || null });
+  } catch (err) { return res.status(500).json({ error: err.message }); }
+  res.status(202).json({ gestartet: true, status: uebersetzungsStatus(lauf), uebersprungen: (kandidaten || []).length - offen.length });
+  fuehreAus(lauf);
 });
 
-router.get('/uebersetzen-status', (req, res) => {
-  const st = uebersetzungsLaeufe.get(req.query.job_id) || null;
-  res.json({ status: st, sprachen: Object.values(SPRACHEN).map(s => ({ code: s.code, label: s.label, kurz: s.kurz })) });
+router.get('/uebersetzen-status', async (req, res) => {
+  const lauf = req.query.job_id ? await letzterLauf(req.query.job_id, 'uebersetzung') : null;
+  res.json({ status: uebersetzungsStatus(lauf), sprachen: Object.values(SPRACHEN).map(s => ({ code: s.code, label: s.label, kurz: s.kurz })) });
 });
 
 /* GET /api/creatives/:id/uebersetzung → Texte zum Bearbeiten (DE-Vorlage + Ziel). */

@@ -95,3 +95,24 @@ Am häufigsten betroffen sind Stories (10 von 14). Verwandt, aber kein Rahmen: J
 - „Neu generieren“ einer PL-Copy ist gesperrt, weil es deutschen Text schreiben würde.
 - Portal, Kunden-Review, Export, Go-Live-Checkliste und Bewerbungen: Sie lesen ausdrücklich den DE-Funnel, damit ein neuer PL-Funnel dort nichts verdrängt.
 - Sonnberg-Stand: ein DE-Funnel (Perspective, noch nicht live), kein PL-Funnel. Die Galerie zeigt dort also die Warnung.
+
+## Nachtrag 04.12. (nach Deploy `80d3456`)
+
+### PERMATON `d27df2da` – schon beim Kunden; bereinigte Fassung als neue Zeile
+
+Story mit Eckwinkel um das Logo, Job `5aff3612`, erzeugt am 30.11. als Bearbeitung von `a682c8f8`.
+
+- Sie steht in der Auswahl der Kunden-Review-Runde 1 (`a42512af`). Diese Auswahl wird nur beim echten Versand geschrieben, nie bei einer Testmail. Die Story ging also per Review-Mail an PERMATON.
+- Die Runde steht auf „Änderungen“, mit letzter Kundenantwort am 03.12. Die Kommentare betreffen den Funnel-Standort (Karlsfeld statt Grassau) und den Ad-Copy-Text (JobRad, „kein Lebenslauf nötig“). Zum Rahmen gibt es keinen Kommentar.
+- Ein Austausch in derselben Zeile hätte das Bild auf der Review-Seite des Kunden still verändert, deshalb ist das Original unverändert geblieben.
+- **Bereinigt als neue Zeile `ebf385a6`** (`parent_id` = `d27df2da`, per gezielter Bildänderung). Der Eckwinkel ist weg, Texte und Layout sind gleich. Bei den Händen auf dem Plan gibt es kleine Abweichungen, wie sie bei KI-Bildänderungen üblich sind.
+- **Runde 1 bleibt unverändert:** Ihre Auswahl enthält weiter nur `d27df2da`. Die Review-Seite zeigt nur die gespeicherte Auswahl; `ebf385a6` ist für den Kunden also nicht sichtbar.
+- **Runde 2 ist nicht angelegt und nicht versendet.** Eine vorab angelegte Runde-2-Zeile wäre sofort unter dem bestehenden Review-Link des Kunden sichtbar, weil die Seite immer die höchste Runde zeigt. Runde 2 entsteht automatisch beim nächsten Versand, weil der Kunde mit „Änderungen“ geantwortet hat.
+- **Beim Versand von Runde 2 beachten:** Die Export-Seite hakt alle aktiven Creatives vor. Dann `ebf385a6` angehakt lassen und das Original `d27df2da` abhaken, sonst gehen beide raus.
+
+### Glossar: „samochód służbowy“
+
+- Firmenwagen und Firmenfahrzeug werden jetzt zu „samochód służbowy“. Als verbotene Varianten gelten „auto służbowe“, „samochód firmowy“ und „auto firmowe“. Die Nachkontrolle erkennt „AUTO SŁUŻBOWE“ als Verstoß.
+- Am 04.12. umgestellt, alle Sonnberg-PL-Texte sagen jetzt „samochód służbowy“:
+  - die Ad-Copies `d7fdc5d1`, `7932bc2e` und `a820b8f4`, je eine Überschrift (jetzt „Samochód służbowy + użytek prywatny“ bzw. „Samochód służbowy – też prywatnie“);
+  - Motiv 3 Quadrat `2022ba09` und Story `3c289e05`: Hook „SAMOCHÓD SŁUŻBOWY — TAKŻE PRYWATNIE. …“ und Stichpunkt „Samochód służbowy do użytku prywatnego“ neu gerendert. Das war nur ein Text-Render ohne Bild-Credits, die Zeilen sind dieselben.
