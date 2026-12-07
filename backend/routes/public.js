@@ -2022,7 +2022,7 @@ router.get('/portal/:token', async (req, res) => {
     if (!gate.ok) return res.status(401).json({ error: gate.error, mode: 'account' });
 
     const { data: jobs = [] } = await supabase.from('talentone_jobs')
-      .select('id, stelle, region, projekttyp, projekt_id, neukunden_daten, pipeline_stufen, anfragen_felder, anfragen_token, bewerbungen_token, created_at, vorqualifizierung, vorqualifizierung_felder, wichtige_kriterien, wichtige_kriterien_struktur')
+      .select('id, stelle, region, projekttyp, projekt_id, neukunden_daten, pipeline_stufen, anfragen_felder, anfragen_token, bewerbungen_token, created_at, vorqualifizierung, vorqualifizierung_felder, wichtige_kriterien, wichtige_kriterien_struktur, portal_spalten')
       .eq('kunde_id', kunde.id)
       .order('created_at', { ascending: true });
 
@@ -2174,6 +2174,8 @@ router.get('/portal/:token', async (req, res) => {
         vorqualifizierung_felder: effektiveVorqualFelder(j),
         standard_vorqual_felder: standardFelderKunde,
         bewerber_spalten: bewerberSpaltenByJob[j.id] || [],
+        // Spaltenansicht der Bewerberliste: Stelle überschreibt Kunde (null = Kunden-Satz).
+        portal_spalten: j.portal_spalten || null,
         // Befuellte Vorqual-Felder + wichtige Kriterien (immer) — gleiche
         // Spaltenlogik wie in der Public-Bewerberliste.
         vorqual_spalten: kundenVorqualSpalten({
@@ -2205,6 +2207,7 @@ router.get('/portal/:token', async (req, res) => {
         email: kunde.email, agentur: kunde.agentur || 'nowagwirth',
         logo_url: kunde.logo_url, farben: kunde.farben,
         anrede_form: kunde.anrede_form, anrede_titel: kunde.anrede_titel, nachname: kunde.nachname,
+        portal_spalten: kunde.portal_spalten || null,
       },
       jobs: jobsOut,
       anfragen: anfragenOut,
@@ -2605,6 +2608,40 @@ router.patch('/portal/:token/bewerbung/:bewId/feedback', async (req, res) => {
 });
 
 /* Custom-Spalten-Wert (nur kundensichtbare Spalten) inline aus der Portal-Liste. */
+/* Spaltenansicht der Bewerberliste (Kunde). Body: { ebene: 'kunde'|'stelle', spalten }
+   spalten = { reihenfolge: string[], ausgeblendet: string[], auto: string[] } oder null (= Standard).
+   auto = nur wegen „bisher leer" aus, folgt weiter der Standardregel.
+   ebene 'kunde' gilt für alle Stellen und hebt die Überschreibung DIESER Stelle auf;
+   ebene 'stelle' gilt nur für diese Stelle. */
+function normalisiereSpaltenAnsicht(v) {
+  if (v == null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const liste = (x) => Array.isArray(x)
+    ? [...new Set(x.filter(i => typeof i === 'string' && i.length > 0 && i.length <= 400))].slice(0, 300)
+    : [];
+  return { reihenfolge: liste(v.reihenfolge), ausgeblendet: liste(v.ausgeblendet), auto: liste(v.auto) };
+}
+router.put('/portal/:token/job/:jobId/spalten', async (req, res) => {
+  try {
+    const kunde = await portalGate(req, res); if (!kunde) return;
+    const { data: job } = await supabase.from('talentone_jobs').select('id, kunde_id').eq('id', req.params.jobId).maybeSingle();
+    if (!job || job.kunde_id !== kunde.id) return res.status(404).json({ error: 'Stelle nicht gefunden.' });
+    const ebene = req.body?.ebene === 'kunde' ? 'kunde' : 'stelle';
+    const spalten = normalisiereSpaltenAnsicht(req.body?.spalten);
+    if (spalten === undefined) return res.status(400).json({ error: 'Ungültige Spaltenansicht.' });
+    if (ebene === 'kunde') {
+      const { error } = await supabase.from('talentone_kunden').update({ portal_spalten: spalten }).eq('id', kunde.id);
+      if (error) return res.status(500).json({ error: error.message });
+      const { error: e2 } = await supabase.from('talentone_jobs').update({ portal_spalten: null }).eq('id', job.id);
+      if (e2) return res.status(500).json({ error: e2.message });
+    } else {
+      const { error } = await supabase.from('talentone_jobs').update({ portal_spalten: spalten }).eq('id', job.id);
+      if (error) return res.status(500).json({ error: error.message });
+    }
+    res.json({ ok: true, ebene, spalten });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 router.put('/portal/:token/bewerbung/:bewId/spalte/:spalteId', async (req, res) => {
   try {
     const kunde = await portalGate(req, res); if (!kunde) return;

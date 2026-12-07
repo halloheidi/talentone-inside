@@ -304,6 +304,7 @@ const thName = { ...thBase, left: 0, zIndex: 3 };
 const tdBase = { padding: '8px 10px', fontSize: 12, verticalAlign: 'middle', whiteSpace: 'nowrap', borderBottom: '1px solid #f1f1ee' };
 const tdName = { ...tdBase, position: 'sticky', left: 0, background: '#fff', zIndex: 1, borderRight: '1px solid #eceae6' };
 // Dezente Spaltengruppen-Überschrift (zweite, obere Kopfzeile).
+const schattenName = { boxShadow: '6px 0 8px -6px rgba(0,0,0,0.22)' };
 const thGroup = { ...thBase, top: 0, padding: '3px 10px', fontSize: 10, letterSpacing: 0, textTransform: 'none', color: '#9a9994', fontWeight: 700 };
 
 /* ── Sortierung (Punkt 4) ── */
@@ -327,16 +328,136 @@ function makeComparator(col, dir) {
   };
 }
 // Sortierbarer Spaltenkopf.
+// Lange Kopfzeilen (Funnel-Fragen, Vorqual-Felder) brechen auf max. zwei Zeilen um
+// statt abgeschnitten zu werden; der volle Text steht im Tooltip.
+const thUmbruch = { whiteSpace: 'normal', maxWidth: 260, verticalAlign: 'bottom', lineHeight: 1.3, textTransform: 'none', fontSize: 11.5, letterSpacing: 0, fontWeight: 600 };
+// Breite so wählen, dass der Text in zwei Zeilen passt (Obergrenze 260 px, dann … + Tooltip).
+const umbruchBreite = (label) => Math.min(260, Math.max(110, Math.ceil(String(label || '').length / 2) * 7.4 + 34));
+const zweiZeilen = { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', wordBreak: 'break-word' };
 function Th({ col, sort, onSort, top }) {
   const active = sort?.key === col.id;
   const sortable = col.sortable !== false;
   const arrow = active ? (sort.dir === 'asc' ? '▲' : '▼') : (sortable ? '⇅' : '');
+  const pfeil = arrow && <span style={{ marginLeft: 4, fontSize: 9, color: active ? '#1b3f80' : '#cfcdc7', flexShrink: 0 }}>{arrow}</span>;
   return (
     <th className={col.cls} title={col.title || col.label}
-      style={{ ...thBase, top, ...(col.thStyle || {}), cursor: sortable ? 'pointer' : 'default', userSelect: 'none' }}
+      style={{ ...thBase, top, ...(col.umbruch ? { ...thUmbruch, minWidth: umbruchBreite(col.label) } : {}), ...(col.thStyle || {}), cursor: sortable ? 'pointer' : 'default', userSelect: 'none' }}
       onClick={sortable ? () => onSort(col.id) : undefined}>
-      {col.label}{arrow && <span style={{ marginLeft: 4, fontSize: 9, color: active ? '#1b3f80' : '#cfcdc7' }}>{arrow}</span>}
+      {col.umbruch
+        ? <span style={{ display: 'flex', alignItems: 'flex-end' }}><span style={zweiZeilen}>{col.label}</span>{pfeil}</span>
+        : <>{col.label}{pfeil}</>}
     </th>
+  );
+}
+
+/* ── Spaltenansicht (Sichtbarkeit + Reihenfolge) ── */
+// Funnel-Frage, die den Standort abfragt → eigene Spalte „Standort".
+const STANDORT_RE = /standort|filiale|niederlassung/i;
+// Funnel-Fragen mit wenig Aussagewert als Spalte → standardmäßig ausgeblendet.
+const WENIG_WERT_RE = /erwartest du von uns|erwarten sie von uns|bei uns erwarten/i;
+function istLeerWert(v) { return v == null || v === 0 || String(v).trim() === ''; }
+function standardSichtbar(c) { return !c.standardAus && !c.leer; }
+// Gespeicherte Ansicht { reihenfolge: alle Ids, ausgeblendet: Ids, auto: Ids } auf die aktuellen Spalten anwenden.
+// Unbekannte Ids (z. B. entfallene Funnel-Fragen) fallen weg; neue Spalten landen an
+// ihrer Standardposition (hinter ihrem Standard-Vorgänger) mit Standard-Sichtbarkeit.
+export function wendeAnsichtAn(cols, ansicht) {
+  if (!ansicht || !Array.isArray(ansicht.reihenfolge)) return cols.map(col => ({ col, sichtbar: standardSichtbar(col) }));
+  const byId = new Map(cols.map(c => [c.id, c]));
+  const bekannt = new Set(ansicht.reihenfolge.filter(id => byId.has(id)));
+  const aus = new Set(Array.isArray(ansicht.ausgeblendet) ? ansicht.ausgeblendet : []);
+  // auto = beim Speichern nur wegen „bisher leer" aus und nicht angefasst → folgt weiter
+  // der Standardregel (erscheint, sobald ein Bewerber dort einen Wert hat).
+  const auto = new Set(Array.isArray(ansicht.auto) ? ansicht.auto : []);
+  const ids = [...bekannt];
+  cols.forEach((c, i) => {
+    if (bekannt.has(c.id)) return;
+    let pos = 0;
+    for (let k = i - 1; k >= 0; k--) { const at = ids.indexOf(cols[k].id); if (at >= 0) { pos = at + 1; break; } }
+    ids.splice(pos, 0, c.id);
+  });
+  return ids.map(id => {
+    const col = byId.get(id);
+    // gespeichert: sichtbar, außer ausgeblendet · neu hinzugekommen: Standard
+    const sichtbar = !bekannt.has(id) || auto.has(id) ? standardSichtbar(col) : !aus.has(id);
+    return { col, sichtbar };
+  });
+}
+
+const GRUPPE_LABEL = { funnel: 'Funnel', vorqual: 'Vorqual', eigene: 'Eigene Spalte', intern: 'Intern' };
+/* Panel „Spalten": Haken = sichtbar, Reihenfolge per Ziehen oder Pfeilen.
+   Kunde: speichern für alle Stellen oder nur diese Stelle. Intern: nur für mich. */
+function SpaltenPanel({ eintraege, intern, quelle, primary, onClose, onSave }) {
+  const [liste, setListe] = useState(() => eintraege.map(e => ({ id: e.col.id, label: e.col.label, gruppe: e.col.gruppe, leer: e.col.leer, hinweis: e.col.hinweis, title: e.col.title, sichtbar: e.sichtbar })));
+  const [ebene, setEbene] = useState(quelle === 'stelle' ? 'stelle' : 'kunde');
+  const [busy, setBusy] = useState(false);
+  const [zieh, setZieh] = useState(null);
+  const verschiebe = (von, nach) => setListe(l => {
+    if (nach < 0 || nach >= l.length || von === nach) return l;
+    const n = [...l]; const [x] = n.splice(von, 1); n.splice(nach, 0, x); return n;
+  });
+  const setSichtbar = (id, v) => setListe(l => l.map(x => x.id === id ? { ...x, sichtbar: v, angefasst: true } : x));
+  const alle = (v) => setListe(l => l.map(x => ({ ...x, sichtbar: v, angefasst: true })));
+  async function speichern(neu) {
+    setBusy(true);
+    try { await onSave(neu, ebene); onClose(); }
+    catch (e) { alert(e.message || 'Speichern fehlgeschlagen.'); setBusy(false); }
+  }
+  const btn = { padding: '8px 14px', border: '1px solid #ececea', borderRadius: 8, background: '#fff', cursor: 'pointer', fontSize: 13 };
+  const pfeil = { width: 24, height: 24, border: '1px solid #e0e0dd', borderRadius: 6, background: '#fff', cursor: 'pointer', fontSize: 11, lineHeight: 1, padding: 0 };
+  const anzahlSichtbar = liste.filter(x => x.sichtbar).length;
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', zIndex: 140, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 14, width: 480, maxWidth: '100%', maxHeight: '88vh', display: 'flex', flexDirection: 'column', boxShadow: '0 10px 40px rgba(0,0,0,0.2)' }}>
+        <div style={{ padding: '18px 20px 10px' }}>
+          <h3 style={{ margin: '0 0 4px', fontSize: 17 }}>Spalten anpassen</h3>
+          <p style={{ margin: 0, fontSize: 12, color: '#5a5955' }}>
+            Haken = sichtbar. Reihenfolge per Ziehen (⋮⋮) oder Pfeilen. „Name" steht immer vorne.
+            {' '}<span style={{ color: '#9a9994' }}>{anzahlSichtbar} von {liste.length} sichtbar · </span>
+            <button type="button" onClick={() => alle(true)} style={{ background: 'none', border: 0, padding: 0, color: '#1b3f80', cursor: 'pointer', fontSize: 12, textDecoration: 'underline' }}>alle an</button>
+            {' · '}
+            <button type="button" onClick={() => alle(false)} style={{ background: 'none', border: 0, padding: 0, color: '#1b3f80', cursor: 'pointer', fontSize: 12, textDecoration: 'underline' }}>alle aus</button>
+          </p>
+        </div>
+        <div style={{ overflowY: 'auto', padding: '0 12px', borderTop: '1px solid #f1f1ee', borderBottom: '1px solid #f1f1ee' }}>
+          {liste.map((x, i) => (
+            <div key={x.id} draggable
+              onDragStart={e => { setZieh(i); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', x.id); } catch { /* ignore */ } }}
+              onDragOver={e => { e.preventDefault(); if (zieh !== null && zieh !== i) { verschiebe(zieh, i); setZieh(i); } }}
+              onDragEnd={() => setZieh(null)}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 6px', borderBottom: '1px solid #f6f6f3', background: zieh === i ? '#f3f6fb' : '#fff', opacity: x.sichtbar ? 1 : 0.6 }}>
+              <span title="Ziehen zum Verschieben" style={{ cursor: 'grab', color: '#b9b7b1', fontSize: 13, userSelect: 'none', width: 12 }}>⋮⋮</span>
+              <input type="checkbox" checked={x.sichtbar} onChange={e => setSichtbar(x.id, e.target.checked)} id={`sp-${i}`} />
+              <label htmlFor={`sp-${i}`} title={x.title || x.label} style={{ flex: 1, minWidth: 0, fontSize: 13, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {x.label}
+                {GRUPPE_LABEL[x.gruppe] && <span style={{ marginLeft: 6, fontSize: 10, color: '#9a9994' }}>{GRUPPE_LABEL[x.gruppe]}</span>}
+                {x.leer && <span style={{ marginLeft: 6, fontSize: 10, color: '#b45309' }}>bisher leer</span>}
+                {!x.leer && x.hinweis && <span style={{ marginLeft: 6, fontSize: 10, color: '#9a9994' }}>{x.hinweis}</span>}
+              </label>
+              <button type="button" style={pfeil} disabled={i === 0} onClick={() => verschiebe(i, i - 1)} title="nach oben">▲</button>
+              <button type="button" style={pfeil} disabled={i === liste.length - 1} onClick={() => verschiebe(i, i + 1)} title="nach unten">▼</button>
+            </div>
+          ))}
+        </div>
+        <div style={{ padding: '12px 20px 16px' }}>
+          {intern ? (
+            <p style={{ margin: '0 0 10px', fontSize: 12, color: '#5a5955' }}>Gilt nur für dich (in diesem Browser) und ändert nichts an der Ansicht des Kunden.</p>
+          ) : (
+            <div style={{ display: 'flex', gap: 16, margin: '0 0 10px', fontSize: 13 }}>
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}><input type="radio" checked={ebene === 'kunde'} onChange={() => setEbene('kunde')} /> Für alle Stellen</label>
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}><input type="radio" checked={ebene === 'stelle'} onChange={() => setEbene('stelle')} /> Nur für diese Stelle</label>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <button type="button" disabled={busy} onClick={() => speichern(null)} style={{ ...btn, color: '#5a5955' }} title="Gespeicherte Auswahl löschen und Standardansicht nutzen">Standard wiederherstellen</button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" disabled={busy} onClick={onClose} style={btn}>Abbrechen</button>
+              <button type="button" disabled={busy} onClick={() => speichern({ reihenfolge: liste.map(x => x.id), ausgeblendet: liste.filter(x => !x.sichtbar && !(x.leer && !x.angefasst)).map(x => x.id), auto: liste.filter(x => !x.sichtbar && x.leer && !x.angefasst).map(x => x.id) })}
+                style={{ ...btn, border: 'none', background: '#0a0a0a', color: '#fff', fontWeight: 700 }}>{busy ? 'Speichert…' : 'Speichern'}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 // Filter-Typ aus einem Vorqual-Feld ableiten (Punkt 5).
@@ -423,8 +544,9 @@ function FilterBar({ cols, bewerbungen, filters, setFilters, primary }) {
 }
 
 /* ══════════════════════ Liste ══════════════════════ */
-export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde', ampelFilter, onAmpelFilter, akteBewId, onAkte, onPatch, onFeedback, onKommentar, onSpalte, onVorqual, onStandardVorqual, onAnruf, onGesellenwerk, onGesellenwerkOptin, gwMailReady = false, onReload }) {
+export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde', ampelFilter, onAmpelFilter, akteBewId, onAkte, onPatch, onFeedback, onKommentar, onSpalte, onVorqual, onStandardVorqual, onAnruf, onGesellenwerk, onGesellenwerkOptin, gwMailReady = false, onReload, onSpaltenSpeichern, nutzerId }) {
   const [filter, setFilter] = useState('alle');
+  const [spaltenPanel, setSpaltenPanel] = useState(false);
   const [gwDialogBewId, setGwDialogBewId] = useState(null);
   const [akteFocus, setAkteFocus] = useState(null);  // 'anhaenge' → Akte beim Öffnen zu den Unterlagen scrollen
   // Filter-Chips nach abgeleitetem Bearbeitungsstatus (gleiche Ableitung wie die Spalte).
@@ -451,6 +573,15 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
     if (f && !frageSpalten.includes(f)) frageSpalten.push(f);
   }
   const antwortFor = (b, frage) => (Array.isArray(b.antworten) ? b.antworten : []).find(a => (a?.frage_text || '').trim() === frage)?.antwort || '';
+  // Standort: kommt aus der Funnel-Frage „Für welchen Standort …" → eigene Spalte
+  // direkt nach „Eingang" (nicht doppelt bei den Funnel-Antworten).
+  const standortFrage = frageSpalten.find(f => STANDORT_RE.test(f)) || null;
+  const funnelFragen = frageSpalten.filter(f => f !== standortFrage);
+  const standortVon = b => standortFrage ? String(antwortFor(b, standortFrage) || '').trim() : '';
+  const standortAnzahl = Math.max(
+    new Set(bewerbungen.map(standortVon).filter(Boolean)).size,
+    String(job.region || '').split(/\s*(?:[,;/|+]|\bund\b|&)\s*/i).filter(x => x.trim()).length,
+  );
   const customSpalten = Array.isArray(job.bewerber_spalten) ? job.bewerber_spalten : [];
 
   const stop = e => e.stopPropagation();
@@ -534,42 +665,86 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
     );
   }
 
-  const columns = [];
-  columns.push({ id: 'eingang', label: 'Eingang', sortType: 'date', sortVal: b => new Date(b.created_at).getTime(), cell: b => new Date(b.created_at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) });
-  columns.push({ id: 'bearbeitung', label: 'Bearbeitung', title: 'Automatisch aus dem Verlauf abgeleitet.', sortType: 'num', sortVal: b => BEARBEITUNG.findIndex(x => x.key === bearbeitungStatus(b).key), cell: b => { const bst = bearbeitungStatus(b); return <span style={{ fontSize: 11, fontWeight: 700, color: BEARB_BY_KEY[bst.key].color }}>{bearbeitungLabel(b)}</span>; } });
-  if (intern) columns.push({ id: 'anruf', label: 'Anruf', cls: 'bl-inline-extra', stop: true, sortType: 'date', sortVal: b => { const av = (Array.isArray(b.notiz?.anrufversuche) ? b.notiz.anrufversuche : []).filter(a => a?.datum || a?.ts); const l = av.sort((x, y) => new Date(y.ts || y.datum) - new Date(x.ts || x.datum))[0]; return l ? new Date(l.ts || l.datum).getTime() : null; }, cell: b => <AnrufCell bewerbung={b} primary={primary} onLog={p => saveAnruf(b.id, p)} canLog={typeof onAnruf === 'function'} /> });
-  if (intern) columns.push({ id: 'ampel', label: 'Ampel', stop: true, sortType: 'num', sortVal: b => AMPEL_ORDER[ampelOf(b.notiz)], filter: { type: 'select', val: b => AMPELN.find(a => a.key === ampelOf(b.notiz))?.label || '' }, cell: b => <select value={ampelOf(b.notiz)} onChange={e => savePatch(b.id, { ampel: e.target.value === 'offen' ? null : e.target.value })} style={inlineSel}>{AMPELN.map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select> });
-  columns.push({ id: 'kriterien', label: 'Kriterien', sortType: 'num', sortVal: b => Object.values(b.notiz?.kriterien_check || {}).filter(v => v === true).length, tdStyle: { color: kriterienDa ? undefined : '#9a9994' }, cell: b => trefferText(job.kriterien_struktur, b.notiz?.kriterien_check) });
-  columns.push({ id: 'feedback', label: 'Feedback', stop: true, sortType: 'num', sortVal: b => FEEDBACK_OPTIONS.findIndex(o => o.key === feedbackStatusOf(b)), filter: { type: 'select', val: b => FEEDBACK_LABEL[feedbackStatusOf(b)] || '' }, cell: feedbackCell });
-  // Unterlagen (Lebenslauf etc.) direkt nach Feedback — 📎 + Anzahl, Klick öffnet
-  // die Akte bei den Anhängen. In Portal UND intern.
+  // Neue Standardreihenfolge: Name · Eingang · Standort · Bearbeitung · [Anruf · Ampel] ·
+  // Feedback · Kriterien · [Arbeits-Spalten] · Funnel · Vorqual · eigene Spalten ·
+  // E-Mail · Telefon · [Notiz · GW] · Unterlagen (zuletzt).
+  // leerVal(b): Wert für „bei allen Bewerbern leer → standardmäßig aus". Spalten ohne
+  // leerVal (Status, Eingaben der internen Arbeitsliste) werden nie automatisch versteckt.
+  // Intern bleiben Eingabe-Spalten (Vorqual, eigene) sichtbar, auch wenn noch leer.
   const anzahlUnterlagen = b => (Array.isArray(b.anhaenge) ? b.anhaenge.filter(a => a?.url || a?.download_url).length : 0);
-  columns.push({ id: 'unterlagen', label: 'Unterlagen', stop: true, sortType: 'num', sortVal: anzahlUnterlagen, thStyle: { textAlign: 'center' }, tdStyle: { textAlign: 'center' }, cell: b => {
+  const columns = [];
+  columns.push({ id: 'eingang', label: 'Eingang', gruppe: 'standard', sortType: 'date', sortVal: b => new Date(b.created_at).getTime(), cell: b => new Date(b.created_at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) });
+  if (standortFrage) columns.push({ id: 'standort', label: 'Standort', gruppe: 'standard', title: standortFrage, filterLabel: 'Standort', sortType: 'text', sortVal: b => standortVon(b).toLowerCase(), filter: { type: 'select', val: standortVon }, leerVal: standortVon, standardAus: standortAnzahl <= 1, hinweis: standortAnzahl <= 1 ? 'nur ein Standort' : null, cell: b => standortVon(b) || <span style={{ color: '#9a9994' }}>—</span> });
+  columns.push({ id: 'bearbeitung', label: 'Bearbeitung', gruppe: 'standard', title: 'Automatisch aus dem Verlauf abgeleitet.', sortType: 'num', sortVal: b => BEARBEITUNG.findIndex(x => x.key === bearbeitungStatus(b).key), cell: b => { const bst = bearbeitungStatus(b); return <span style={{ fontSize: 11, fontWeight: 700, color: BEARB_BY_KEY[bst.key].color }}>{bearbeitungLabel(b)}</span>; } });
+  if (intern) columns.push({ id: 'anruf', label: 'Anruf', gruppe: 'intern', cls: 'bl-inline-extra', stop: true, sortType: 'date', sortVal: b => { const av = (Array.isArray(b.notiz?.anrufversuche) ? b.notiz.anrufversuche : []).filter(a => a?.datum || a?.ts); const l = av.sort((x, y) => new Date(y.ts || y.datum) - new Date(x.ts || x.datum))[0]; return l ? new Date(l.ts || l.datum).getTime() : null; }, cell: b => <AnrufCell bewerbung={b} primary={primary} onLog={p => saveAnruf(b.id, p)} canLog={typeof onAnruf === 'function'} /> });
+  if (intern) columns.push({ id: 'ampel', label: 'Ampel', gruppe: 'intern', stop: true, sortType: 'num', sortVal: b => AMPEL_ORDER[ampelOf(b.notiz)], filter: { type: 'select', val: b => AMPELN.find(a => a.key === ampelOf(b.notiz))?.label || '' }, cell: b => <select value={ampelOf(b.notiz)} onChange={e => savePatch(b.id, { ampel: e.target.value === 'offen' ? null : e.target.value })} style={inlineSel}>{AMPELN.map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select> });
+  columns.push({ id: 'feedback', label: 'Feedback', gruppe: 'standard', stop: true, sortType: 'num', sortVal: b => FEEDBACK_OPTIONS.findIndex(o => o.key === feedbackStatusOf(b)), filter: { type: 'select', val: b => FEEDBACK_LABEL[feedbackStatusOf(b)] || '' }, cell: feedbackCell });
+  columns.push({ id: 'kriterien', label: 'Kriterien', gruppe: 'standard', sortType: 'num', sortVal: b => Object.values(b.notiz?.kriterien_check || {}).filter(v => v === true).length, leerVal: () => (kriterienDa ? 'x' : ''), tdStyle: { color: kriterienDa ? undefined : '#9a9994' }, cell: b => trefferText(job.kriterien_struktur, b.notiz?.kriterien_check) });
+  if (intern) columns.push({ id: 'vgtermin', label: 'VG-Termin', gruppe: 'intern', cls: 'bl-inline-extra', stop: true, sortType: 'date', sortVal: b => b.notiz?.vg_vereinbart_am ? new Date(b.notiz.vg_vereinbart_am).getTime() : null, cell: b => <input type="date" value={(b.notiz?.vg_vereinbart_am || '').slice(0, 10)} title="VG-Termin" onChange={e => savePatch(b.id, { vg_vereinbart_am: e.target.value || null })} style={{ ...inlineSel, maxWidth: 130 }} /> });
+  if (intern) columns.push({ id: 'kundekontaktiert', label: 'Kunde kontaktiert', gruppe: 'intern', cls: 'bl-inline-extra', stop: true, sortType: 'num', sortVal: b => b.notiz?.kunde_kontaktiert ? 1 : 0, thStyle: { textAlign: 'center' }, tdStyle: { textAlign: 'center' }, cell: b => <input type="checkbox" checked={!!b.notiz?.kunde_kontaktiert} title="Dem Kunden vorgestellt" onChange={e => savePatch(b.id, { kunde_kontaktiert: e.target.checked ? new Date().toISOString().slice(0, 10) : '' })} /> });
+  if (intern) columns.push({ id: 'naechsteaktion', label: 'Nächste Aktion', gruppe: 'intern', cls: 'bl-inline-extra', stop: true, sortType: 'text', sortVal: b => (b.notiz?.naechste_aktion || '').toLowerCase(), cell: b => <input defaultValue={b.notiz?.naechste_aktion || ''} placeholder="…" onBlur={e => (e.target.value || '') !== (b.notiz?.naechste_aktion || '') && savePatch(b.id, { naechste_aktion: e.target.value || null })} style={{ ...inlineSel, maxWidth: 150 }} /> });
+  for (const f of funnelFragen) {
+    const lab = frageTitel(f);
+    columns.push({ id: `fr-${f}`, label: lab, umbruch: true, gruppe: 'funnel', title: lab === f ? f : `${lab}\n(${f})`, filterLabel: lab, sortType: 'text', sortVal: b => antwortFor(b, f).toLowerCase(), filter: { type: 'select', val: b => antwortFor(b, f) }, leerVal: b => antwortFor(b, f), standardAus: WENIG_WERT_RE.test(lab) || WENIG_WERT_RE.test(f), hinweis: (WENIG_WERT_RE.test(lab) || WENIG_WERT_RE.test(f)) ? 'standardmäßig aus' : null, tdStyle: b => ({ color: antwortFor(b, f) ? undefined : '#9a9994' }), cell: b => antwortFor(b, f) || '—' });
+  }
+  for (const f of standardFelder) {
+    columns.push({ id: `std-${f.id}`, label: f.name, umbruch: true, gruppe: 'vorqual', group: 'vorqual', stop: true, title: `${f.name} · Vorqualifizierung${f.notiz_feld ? ' (gespiegelt)' : ''}`, sortType: f.typ === 'zahl' ? 'num' : 'text', sortVal: b => { const v = standardWert(b, f); return f.typ === 'zahl' ? (v === '' || v == null ? null : Number(v)) : String(v || '').toLowerCase(); }, filter: filterForFeld(f, b => standardWert(b, f)), leerVal: intern ? undefined : b => standardWert(b, f), cell: b => <StandardVorqualCell feld={f} value={standardWert(b, f)} editable={typeof onStandardVorqual === 'function'} inlineSel={inlineSel} onSave={w => saveStandard(b.id, f, w)} /> });
+  }
+  for (const f of vorqualFelder) {
+    const opts = f.typ === 'ja_nein' ? ['Ja', 'Nein'] : (Array.isArray(f.optionen) ? f.optionen : null);
+    columns.push({ id: `vq-${f.name}`, label: f.name, umbruch: true, gruppe: 'vorqual', group: 'vorqual', stop: true, title: `${f.name} · Vorqualifizierung`, sortType: 'text', sortVal: b => String(vorqualWert(b, f.name) || '').toLowerCase(), filter: opts ? { type: 'select', val: b => vorqualWert(b, f.name) } : (f.typ === 'datum' ? undefined : { type: 'text', val: b => vorqualWert(b, f.name) }), leerVal: intern ? undefined : b => vorqualWert(b, f.name), cell: b => vorqualCell(b, f, opts) });
+  }
+  for (const sp of customSpalten) {
+    columns.push({ id: `cs-${sp.id}`, label: sp.name, umbruch: true, gruppe: 'eigene', stop: !!onSpalte, sortType: 'text', sortVal: b => String((b.spalten_werte || {})[sp.id] || '').toLowerCase(), filter: { type: (sp.typ === 'dropdown' && Array.isArray(sp.optionen)) ? 'select' : 'text', val: b => (b.spalten_werte || {})[sp.id] || '' }, leerVal: intern ? undefined : b => (b.spalten_werte || {})[sp.id], cell: b => customCell(b, sp) });
+  }
+  columns.push({ id: 'email', label: 'E-Mail', gruppe: 'standard', stop: true, sortType: 'text', sortVal: b => (b.email || '').toLowerCase(), leerVal: b => b.email, cell: b => b.email ? <a href={`mailto:${b.email}`}>{b.email}</a> : '—' });
+  columns.push({ id: 'telefon', label: 'Telefon', gruppe: 'standard', stop: true, sortType: 'text', sortVal: b => (b.telefon || '').toLowerCase(), leerVal: b => b.telefon, cell: b => b.telefon ? <a href={`tel:${b.telefon}`}>{b.telefon}</a> : '—' });
+  if (intern) columns.push({ id: 'notiz', label: 'Notiz', gruppe: 'intern', stop: true, sortType: 'text', sortVal: b => (b.notiz?.notizen || '').toLowerCase(), cell: b => <input defaultValue={b.notiz?.notizen || ''} placeholder="Notiz…" onBlur={e => (e.target.value || '') !== (b.notiz?.notizen || '') && savePatch(b.id, { notizen: e.target.value || null })} style={{ ...inlineSel, maxWidth: 180 }} /> });
+  if (intern && onGesellenwerk) columns.push({ id: 'gesellenwerk', label: 'Gesellenwerk', gruppe: 'intern', stop: true, sortable: false, cell: gwCell });
+  // Unterlagen (Lebenslauf etc.) zuletzt — 📎 + Anzahl, Klick öffnet die Akte bei den Anhängen.
+  columns.push({ id: 'unterlagen', label: 'Unterlagen', gruppe: 'standard', stop: true, sortType: 'num', sortVal: anzahlUnterlagen, leerVal: anzahlUnterlagen, thStyle: { textAlign: 'center' }, tdStyle: { textAlign: 'center' }, cell: b => {
     const anz = anzahlUnterlagen(b);
     if (!anz) return <span style={{ color: '#cfcdc7' }}>—</span>;
     return <button type="button" title="Unterlagen in der Akte öffnen" onClick={() => { onAkte?.(b.id); setAkteFocus('anhaenge'); }} style={{ background: 'none', border: 0, cursor: 'pointer', fontSize: 13, color: primary, fontWeight: 700, fontFamily: 'inherit' }}>📎 {anz}</button>;
   } });
-  if (intern) columns.push({ id: 'vgtermin', label: 'VG-Termin', cls: 'bl-inline-extra', stop: true, sortType: 'date', sortVal: b => b.notiz?.vg_vereinbart_am ? new Date(b.notiz.vg_vereinbart_am).getTime() : null, cell: b => <input type="date" value={(b.notiz?.vg_vereinbart_am || '').slice(0, 10)} title="VG-Termin" onChange={e => savePatch(b.id, { vg_vereinbart_am: e.target.value || null })} style={{ ...inlineSel, maxWidth: 130 }} /> });
-  if (intern) columns.push({ id: 'kundekontaktiert', label: 'Kunde kontaktiert', cls: 'bl-inline-extra', stop: true, sortType: 'num', sortVal: b => b.notiz?.kunde_kontaktiert ? 1 : 0, thStyle: { textAlign: 'center' }, tdStyle: { textAlign: 'center' }, cell: b => <input type="checkbox" checked={!!b.notiz?.kunde_kontaktiert} title="Dem Kunden vorgestellt" onChange={e => savePatch(b.id, { kunde_kontaktiert: e.target.checked ? new Date().toISOString().slice(0, 10) : '' })} /> });
-  if (intern) columns.push({ id: 'naechsteaktion', label: 'Nächste Aktion', cls: 'bl-inline-extra', stop: true, sortType: 'text', sortVal: b => (b.notiz?.naechste_aktion || '').toLowerCase(), cell: b => <input defaultValue={b.notiz?.naechste_aktion || ''} placeholder="…" onBlur={e => (e.target.value || '') !== (b.notiz?.naechste_aktion || '') && savePatch(b.id, { naechste_aktion: e.target.value || null })} style={{ ...inlineSel, maxWidth: 150 }} /> });
-  for (const f of frageSpalten) {
-    const lab = frageTitel(f);
-    columns.push({ id: `fr-${f}`, label: lab.length > 32 ? lab.slice(0, 30) + '…' : lab, title: f, filterLabel: lab, sortType: 'text', sortVal: b => antwortFor(b, f).toLowerCase(), filter: { type: 'select', val: b => antwortFor(b, f) }, tdStyle: b => ({ color: antwortFor(b, f) ? undefined : '#9a9994' }), cell: b => antwortFor(b, f) || '—' });
+  for (const c of columns) c.leer = typeof c.leerVal === 'function' && bewerbungen.length > 0 && bewerbungen.every(b => istLeerWert(c.leerVal(b)));
+
+  /* ── Spaltenansicht: Kunde = job.portal_spalten ?? kunde.portal_spalten (DB);
+        intern = eigener Satz je Nutzer + Stelle (localStorage), unabhängig vom Kunden. ── */
+  const internSchluessel = `bl-spalten-intern-${nutzerId || 'ich'}-${job.id || 'x'}`;
+  const [internAnsicht, setInternAnsicht] = useState(() => { try { return JSON.parse(localStorage.getItem(internSchluessel) || 'null'); } catch { return null; } });
+  const ansichtQuelle = intern ? (internAnsicht ? 'eigene' : null) : (job.portal_spalten ? 'stelle' : (kunde?.portal_spalten ? 'kunde' : null));
+  const ansicht = intern ? internAnsicht : (job.portal_spalten || kunde?.portal_spalten || null);
+  const angewandt = wendeAnsichtAn(columns, ansicht);
+  const sichtbareSpalten = angewandt.filter(x => x.sichtbar).map(x => x.col);
+  // Scroll-Hinweise: Schatten rechts, solange es weitergeht; Schatten an der
+  // Name-Spalte, sobald nach rechts gescrollt wurde.
+  const scrollRef = useRef(null);
+  const [scrollLage, setScrollLage] = useState({ links: false, rechts: false });
+  const misstScroll = () => {
+    const el = scrollRef.current; if (!el) return;
+    const links = el.scrollLeft > 2;
+    const rechts = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setScrollLage(p => (p.links === links && p.rechts === rechts) ? p : { links, rechts });
+  };
+  useEffect(() => {
+    misstScroll();
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(misstScroll);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  });  // eslint-disable-line react-hooks/exhaustive-deps
+  async function speichereAnsicht(neu, ebene) {
+    if (intern) {
+      try { if (neu) localStorage.setItem(internSchluessel, JSON.stringify(neu)); else localStorage.removeItem(internSchluessel); } catch { /* ignore */ }
+      setInternAnsicht(neu);
+      return;
+    }
+    await onSpaltenSpeichern?.(ebene, neu);
+    await onReload?.();
   }
-  for (const f of standardFelder) {
-    columns.push({ id: `std-${f.id}`, label: f.name, group: 'vorqual', stop: true, title: `Vorqualifizierung${f.notiz_feld ? ' (gespiegelt)' : ''}`, sortType: f.typ === 'zahl' ? 'num' : 'text', sortVal: b => { const v = standardWert(b, f); return f.typ === 'zahl' ? (v === '' || v == null ? null : Number(v)) : String(v || '').toLowerCase(); }, filter: filterForFeld(f, b => standardWert(b, f)), cell: b => <StandardVorqualCell feld={f} value={standardWert(b, f)} editable={typeof onStandardVorqual === 'function'} inlineSel={inlineSel} onSave={w => saveStandard(b.id, f, w)} /> });
-  }
-  for (const f of vorqualFelder) {
-    const opts = f.typ === 'ja_nein' ? ['Ja', 'Nein'] : (Array.isArray(f.optionen) ? f.optionen : null);
-    columns.push({ id: `vq-${f.name}`, label: f.name, group: 'vorqual', stop: true, title: f.name, sortType: 'text', sortVal: b => String(vorqualWert(b, f.name) || '').toLowerCase(), filter: opts ? { type: 'select', val: b => vorqualWert(b, f.name) } : (f.typ === 'datum' ? undefined : { type: 'text', val: b => vorqualWert(b, f.name) }), cell: b => vorqualCell(b, f, opts) });
-  }
-  for (const sp of customSpalten) {
-    columns.push({ id: `cs-${sp.id}`, label: sp.name, stop: !!onSpalte, sortType: 'text', sortVal: b => String((b.spalten_werte || {})[sp.id] || '').toLowerCase(), filter: { type: (sp.typ === 'dropdown' && Array.isArray(sp.optionen)) ? 'select' : 'text', val: b => (b.spalten_werte || {})[sp.id] || '' }, cell: b => customCell(b, sp) });
-  }
-  columns.push({ id: 'email', label: 'E-Mail', stop: true, sortType: 'text', sortVal: b => (b.email || '').toLowerCase(), cell: b => b.email ? <a href={`mailto:${b.email}`}>{b.email}</a> : '—' });
-  columns.push({ id: 'telefon', label: 'Telefon', stop: true, sortType: 'text', sortVal: b => (b.telefon || '').toLowerCase(), cell: b => b.telefon ? <a href={`tel:${b.telefon}`}>{b.telefon}</a> : '—' });
-  if (intern) columns.push({ id: 'notiz', label: 'Notiz', stop: true, sortType: 'text', sortVal: b => (b.notiz?.notizen || '').toLowerCase(), cell: b => <input defaultValue={b.notiz?.notizen || ''} placeholder="Notiz…" onBlur={e => (e.target.value || '') !== (b.notiz?.notizen || '') && savePatch(b.id, { notizen: e.target.value || null })} style={{ ...inlineSel, maxWidth: 180 }} /> });
-  if (intern && onGesellenwerk) columns.push({ id: 'gesellenwerk', label: 'Gesellenwerk', stop: true, sortable: false, cell: gwCell });
 
   const colById = {}; for (const c of [nameCol, ...columns]) colById[c.id] = c;
   const filterableCols = columns.filter(c => c.filter);
@@ -598,10 +773,10 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
   const aktiveFilter = filter !== 'alle' || !!ampelFilter || Object.keys(colFilters).length > 0;
 
   // Gruppen-Kopfzeile (dezente Überschrift „Vorqualifizierung") über den Vorqual-Spalten.
-  const hasGroup = columns.some(c => c.group);
+  const hasGroup = sichtbareSpalten.some(c => c.group);
   const headerTop = hasGroup ? 26 : 0;
   const groupSegments = [];
-  for (const col of columns) {
+  for (const col of sichtbareSpalten) {
     const g = col.group || null; const cls = col.cls || '';
     const last = groupSegments[groupSegments.length - 1];
     if (last && last.group === g && last.cls === cls) last.span++;
@@ -612,7 +787,14 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
     <div style={{ background: '#fff', borderRadius: 14, padding: 18, boxShadow: '0 1px 3px rgba(0,0,0,0.05)', minWidth: 0 }}>
       {/* Mobil (<900px) klappen die reinen Arbeits-Spalten (Anruf, VG-Termin, Kunde kontaktiert,
           Nächste Aktion) weg — alle sind in der Akte (Drawer) erreichbar. */}
-      <style>{`@media (max-width:900px){.bl-inline-extra{display:none}}`}</style>
+      <style>{`@media (max-width:900px){.bl-inline-extra{display:none}}
+        .bl-scroll{overflow:auto;scrollbar-gutter:stable}
+        .bl-scroll::-webkit-scrollbar{height:12px;width:12px}
+        .bl-scroll::-webkit-scrollbar-track{background:#f1f1ee}
+        .bl-scroll::-webkit-scrollbar-thumb{background:#bdbbb5;border-radius:8px;border:2px solid #f1f1ee}
+        .bl-scroll::-webkit-scrollbar-thumb:hover{background:#8f8d87}
+        .bl-scroll::-webkit-scrollbar-corner{background:#f1f1ee}
+        @supports not selector(::-webkit-scrollbar){.bl-scroll{scrollbar-width:auto;scrollbar-color:#bdbbb5 #f1f1ee}}`}</style>
       <h2 style={{ margin: '0 0 12px', fontSize: 18 }}>👥 {intern ? 'Bewerbungen' : `${t(kunde, 'Deine', 'Ihre')} Bewerbungen`} ({personenGesamt}{personenGesamt !== bewerbungen.length && <span style={{ fontSize: 13, fontWeight: 400, color: '#9a9994' }}> · {bewerbungen.length} Eingänge</span>})</h2>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
         {['alle', ...BEARBEITUNG.map(o => o.key)].map(f => {
@@ -632,7 +814,15 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
         )}
       </div>
       {bewerbungen.length > 0 && (
-        <FilterBar cols={filterableCols} bewerbungen={bewerbungen} filters={colFilters} setFilters={setColFilters} primary={primary} />
+        <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <FilterBar cols={filterableCols} bewerbungen={bewerbungen} filters={colFilters} setFilters={setColFilters} primary={primary} />
+          </div>
+          <button type="button" onClick={() => setSpaltenPanel(true)} title="Spalten ein-/ausblenden und sortieren"
+            style={{ flexShrink: 0, fontSize: 12, padding: '4px 11px', borderRadius: 100, border: '1px solid #ececea', background: ansichtQuelle ? '#f3f6fb' : '#fff', color: '#0a0a0a', cursor: 'pointer', fontWeight: 600, whiteSpace: 'nowrap', marginBottom: 10 }}>
+            ☷ Spalten <span style={{ fontWeight: 400, color: '#9a9994' }}>{sichtbareSpalten.length + 1}/{columns.length + 1}</span>
+          </button>
+        </div>
       )}
       {aktiveFilter && bewerbungen.length > 0 && (
         <div style={{ fontSize: 12, color: '#5a5955', marginBottom: 8 }}>
@@ -644,12 +834,14 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
       ) : sortiert.length === 0 ? (
         <p style={{ color: '#9a9994' }}>Keine Bewerbungen in dieser Ansicht.</p>
       ) : (
-        <div style={{ overflowX: 'auto', maxWidth: '100%', border: '1px solid #f1f1ee', borderRadius: 10 }}>
+        <div style={{ position: 'relative' }}>
+        <div ref={scrollRef} className="bl-scroll" onScroll={misstScroll}
+          style={{ maxWidth: '100%', maxHeight: 'max(360px, calc(100vh - 230px))', border: '1px solid #f1f1ee', borderRadius: 10 }}>
           <table style={{ borderCollapse: 'separate', borderSpacing: 0, fontSize: 13, minWidth: '100%' }}>
             <thead>
               {hasGroup && (
                 <tr>
-                  <th style={{ ...thGroup, left: 0, zIndex: 4, background: '#fafaf8' }}></th>
+                  <th style={{ ...thGroup, left: 0, zIndex: 4, background: '#fafaf8', ...(scrollLage.links ? schattenName : {}) }}></th>
                   {groupSegments.map(seg => (
                     <th key={seg.key} colSpan={seg.span} className={seg.cls || undefined}
                       style={{ ...thGroup, ...(seg.group === 'vorqual' ? { color: '#1b3f80' } : {}) }}>
@@ -659,17 +851,17 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
                 </tr>
               )}
               <tr>
-                <th style={{ ...thName, top: headerTop, cursor: 'pointer', userSelect: 'none' }} onClick={() => toggleSort('name')}>
+                <th style={{ ...thName, top: headerTop, cursor: 'pointer', userSelect: 'none', ...(scrollLage.links ? schattenName : {}) }} onClick={() => toggleSort('name')}>
                   Name<span style={{ marginLeft: 4, fontSize: 9, color: sort?.key === 'name' ? '#1b3f80' : '#cfcdc7' }}>{sort?.key === 'name' ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅'}</span>
                 </th>
-                {columns.map(col => <Th key={col.id} col={col} sort={sort} onSort={toggleSort} top={headerTop} />)}
+                {sichtbareSpalten.map(col => <Th key={col.id} col={col} sort={sort} onSort={toggleSort} top={headerTop} />)}
               </tr>
             </thead>
             <tbody>
               {sortiert.map(b => (
                 <tr key={b.id} style={{ opacity: b.ko_kriterium ? 0.6 : 1 }}>
-                  <td style={{ ...tdName, cursor: 'pointer' }} onClick={() => onAkte?.(b.id)} title="Akte öffnen">{nameInner(b)}</td>
-                  {columns.map(col => {
+                  <td style={{ ...tdName, cursor: 'pointer', ...(scrollLage.links ? schattenName : {}) }} onClick={() => onAkte?.(b.id)} title="Akte öffnen">{nameInner(b)}</td>
+                  {sichtbareSpalten.map(col => {
                     const ts = typeof col.tdStyle === 'function' ? col.tdStyle(b) : (col.tdStyle || null);
                     return (
                       <td key={col.id} className={col.cls || undefined} style={{ ...tdBase, ...ts }} onClick={col.stop ? stop : undefined}>
@@ -682,6 +874,14 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
             </tbody>
           </table>
         </div>
+          {scrollLage.rechts && (
+            <div aria-hidden="true" style={{ position: 'absolute', top: 1, right: 13, bottom: 13, width: 28, pointerEvents: 'none', background: 'linear-gradient(to right, rgba(255,255,255,0), rgba(0,0,0,0.10))', borderRadius: '0 10px 0 0' }} />
+          )}
+        </div>
+      )}
+      {spaltenPanel && (
+        <SpaltenPanel eintraege={angewandt} intern={intern} quelle={ansichtQuelle} primary={primary}
+          onClose={() => setSpaltenPanel(false)} onSave={speichereAnsicht} />
       )}
       {akte && <BewerberAkte bewerbung={akte} job={job} kunde={kunde} primary={primary} modus={modus}
         fruehere={dubletten(akte).filter(x => x.id !== akte.id)}

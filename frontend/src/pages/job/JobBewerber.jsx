@@ -185,7 +185,7 @@ export default function JobBewerber() {
           akteBewId={akteBewId} onAkte={setAkteBewId}
           onPatch={onPatch} onKommentar={onKommentar} onSpalte={onSpalte} onVorqual={onVorqual} onStandardVorqual={onStandardVorqual} onAnruf={onAnruf}
           onGesellenwerk={onGesellenwerk} onGesellenwerkOptin={onGesellenwerkOptin} gwMailReady={!!data.gw_mail_ready}
-          onReload={load}
+          onReload={load} nutzerId={user?.id || me?.email || null}
         />
       </ListeErrorBoundary>
     </div>
