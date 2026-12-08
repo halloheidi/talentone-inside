@@ -386,8 +386,9 @@ export function wendeAnsichtAn(cols, ansicht) {
 const GRUPPE_LABEL = { funnel: 'Funnel', vorqual: 'Vorqual', eigene: 'Eigene Spalte', intern: 'Intern' };
 /* Panel „Spalten": Haken = sichtbar, Reihenfolge per Ziehen oder Pfeilen.
    Kunde: speichern für alle Stellen oder nur diese Stelle. Intern: nur für mich. */
-function SpaltenPanel({ eintraege, intern, quelle, primary, onClose, onSave }) {
-  const [liste, setListe] = useState(() => eintraege.map(e => ({ id: e.col.id, label: e.col.label, gruppe: e.col.gruppe, leer: e.col.leer, hinweis: e.col.hinweis, title: e.col.title, sichtbar: e.sichtbar })));
+function SpaltenPanel({ eintraege, intern, quelle, primary, onClose, onSave, onFuerKunden, gibtEsBeimKunden, firmenname }) {
+  const [liste, setListe] = useState(() => eintraege.map(e => ({ id: e.col.id, label: e.col.label, gruppe: e.col.gruppe, leer: e.col.leer, leerKunde: e.col.leerKunde, beimKunden: gibtEsBeimKunden ? gibtEsBeimKunden(e.col) : true, hinweis: e.col.hinweis, title: e.col.title, sichtbar: e.sichtbar })));
+  const [kundenMeldung, setKundenMeldung] = useState(null);
   const [ebene, setEbene] = useState(quelle === 'stelle' ? 'stelle' : 'kunde');
   const [busy, setBusy] = useState(false);
   const [zieh, setZieh] = useState(null);
@@ -401,6 +402,26 @@ function SpaltenPanel({ eintraege, intern, quelle, primary, onClose, onSave }) {
     setBusy(true);
     try { await onSave(neu, ebene); onClose(); }
     catch (e) { alert(e.message || 'Speichern fehlgeschlagen.'); setBusy(false); }
+  }
+  // „Für Kunden übernehmen": aktuelle (auch ungespeicherte) Auswahl als Kunden-Standard.
+  // Nur Spalten, die es im Portal gibt; „bisher leer" + unangetastet bleibt automatisch.
+  async function fuerKunden() {
+    const k = liste.filter(x => x.beimKunden);
+    // Beim Kunden noch leer + hier nicht angefasst → folgt der Standardregel (erscheint mit dem ersten Wert).
+    const autoK = x => x.leerKunde && !x.angefasst;
+    const sichtbarAnz = k.filter(x => x.sichtbar && !autoK(x)).length;
+    const ok = window.confirm(`Diese Spaltenauswahl (${sichtbarAnz + 1} Spalten inkl. Name) als Standard für ${firmenname || 'den Kunden'} im Kundenportal speichern?\n\nGilt für alle Stellen des Kunden ohne eigene Auswahl. Eine eigene Auswahl dieser Stelle wird entfernt. Interne Arbeits-Spalten werden nicht übernommen.`);
+    if (!ok) return;
+    setBusy(true); setKundenMeldung(null);
+    try {
+      await onFuerKunden({
+        reihenfolge: k.map(x => x.id),
+        ausgeblendet: k.filter(x => !x.sichtbar && !autoK(x)).map(x => x.id),
+        auto: k.filter(autoK).map(x => x.id),
+      });
+      setKundenMeldung('✓ Für den Kunden übernommen. Das Portal zeigt die Auswahl ab dem nächsten Laden.');
+    } catch (e) { setKundenMeldung(`Fehler: ${e?.body?.error || e?.message || 'Speichern fehlgeschlagen.'}`); }
+    setBusy(false);
   }
   const btn = { padding: '8px 14px', border: '1px solid #ececea', borderRadius: 8, background: '#fff', cursor: 'pointer', fontSize: 13 };
   const pfeil = { width: 24, height: 24, border: '1px solid #e0e0dd', borderRadius: 6, background: '#fff', cursor: 'pointer', fontSize: 11, lineHeight: 1, padding: 0 };
@@ -440,7 +461,19 @@ function SpaltenPanel({ eintraege, intern, quelle, primary, onClose, onSave }) {
         </div>
         <div style={{ padding: '12px 20px 16px' }}>
           {intern ? (
-            <p style={{ margin: '0 0 10px', fontSize: 12, color: '#5a5955' }}>Gilt nur für dich (in diesem Browser) und ändert nichts an der Ansicht des Kunden.</p>
+            <>
+              <p style={{ margin: '0 0 10px', fontSize: 12, color: '#5a5955' }}>„Speichern" gilt nur für dich (in diesem Browser) und ändert nichts an der Ansicht des Kunden.</p>
+              {onFuerKunden && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', margin: '0 0 12px', padding: '8px 10px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8 }}>
+                  <button type="button" disabled={busy} onClick={fuerKunden}
+                    title="Aktuelle Auswahl als Kunden-Standard im Portal speichern (mit Rückfrage)"
+                    style={{ ...btn, padding: '6px 12px', borderColor: '#d97706', color: '#92400e', fontWeight: 700, background: '#fff' }}>Für Kunden übernehmen</button>
+                  <span style={{ fontSize: 11.5, color: kundenMeldung?.startsWith('Fehler') ? '#b91c1c' : '#92400e', flex: 1, minWidth: 160 }}>
+                    {kundenMeldung || 'Speichert diese Auswahl als Standard im Kundenportal (ohne interne Spalten).'}
+                  </span>
+                </div>
+              )}
+            </>
           ) : (
             <div style={{ display: 'flex', gap: 16, margin: '0 0 10px', fontSize: 13 }}>
               <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}><input type="radio" checked={ebene === 'kunde'} onChange={() => setEbene('kunde')} /> Für alle Stellen</label>
@@ -544,7 +577,7 @@ function FilterBar({ cols, bewerbungen, filters, setFilters, primary }) {
 }
 
 /* ══════════════════════ Liste ══════════════════════ */
-export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde', ampelFilter, onAmpelFilter, akteBewId, onAkte, onPatch, onFeedback, onKommentar, onSpalte, onVorqual, onStandardVorqual, onAnruf, onGesellenwerk, onGesellenwerkOptin, gwMailReady = false, onReload, onSpaltenSpeichern, nutzerId }) {
+export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde', ampelFilter, onAmpelFilter, akteBewId, onAkte, onPatch, onFeedback, onKommentar, onSpalte, onVorqual, onStandardVorqual, onAnruf, onGesellenwerk, onGesellenwerkOptin, gwMailReady = false, onReload, onSpaltenSpeichern, nutzerId, kundenSpalten, onKundenStandard }) {
   const [filter, setFilter] = useState('alle');
   const [spaltenPanel, setSpaltenPanel] = useState(false);
   const [gwDialogBewId, setGwDialogBewId] = useState(null);
@@ -688,14 +721,14 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
     columns.push({ id: `fr-${f}`, label: lab, umbruch: true, gruppe: 'funnel', title: lab === f ? f : `${lab}\n(${f})`, filterLabel: lab, sortType: 'text', sortVal: b => antwortFor(b, f).toLowerCase(), filter: { type: 'select', val: b => antwortFor(b, f) }, leerVal: b => antwortFor(b, f), standardAus: WENIG_WERT_RE.test(lab) || WENIG_WERT_RE.test(f), hinweis: (WENIG_WERT_RE.test(lab) || WENIG_WERT_RE.test(f)) ? 'standardmäßig aus' : null, tdStyle: b => ({ color: antwortFor(b, f) ? undefined : '#9a9994' }), cell: b => antwortFor(b, f) || '—' });
   }
   for (const f of standardFelder) {
-    columns.push({ id: `std-${f.id}`, label: f.name, umbruch: true, gruppe: 'vorqual', group: 'vorqual', stop: true, title: `${f.name} · Vorqualifizierung${f.notiz_feld ? ' (gespiegelt)' : ''}`, sortType: f.typ === 'zahl' ? 'num' : 'text', sortVal: b => { const v = standardWert(b, f); return f.typ === 'zahl' ? (v === '' || v == null ? null : Number(v)) : String(v || '').toLowerCase(); }, filter: filterForFeld(f, b => standardWert(b, f)), leerVal: intern ? undefined : b => standardWert(b, f), cell: b => <StandardVorqualCell feld={f} value={standardWert(b, f)} editable={typeof onStandardVorqual === 'function'} inlineSel={inlineSel} onSave={w => saveStandard(b.id, f, w)} /> });
+    columns.push({ id: `std-${f.id}`, label: f.name, umbruch: true, gruppe: 'vorqual', group: 'vorqual', stop: true, title: `${f.name} · Vorqualifizierung${f.notiz_feld ? ' (gespiegelt)' : ''}`, sortType: f.typ === 'zahl' ? 'num' : 'text', sortVal: b => { const v = standardWert(b, f); return f.typ === 'zahl' ? (v === '' || v == null ? null : Number(v)) : String(v || '').toLowerCase(); }, filter: filterForFeld(f, b => standardWert(b, f)), leerVal: intern ? undefined : b => standardWert(b, f), leerValKunde: b => standardWert(b, f), cell: b => <StandardVorqualCell feld={f} value={standardWert(b, f)} editable={typeof onStandardVorqual === 'function'} inlineSel={inlineSel} onSave={w => saveStandard(b.id, f, w)} /> });
   }
   for (const f of vorqualFelder) {
     const opts = f.typ === 'ja_nein' ? ['Ja', 'Nein'] : (Array.isArray(f.optionen) ? f.optionen : null);
-    columns.push({ id: `vq-${f.name}`, label: f.name, umbruch: true, gruppe: 'vorqual', group: 'vorqual', stop: true, title: `${f.name} · Vorqualifizierung`, sortType: 'text', sortVal: b => String(vorqualWert(b, f.name) || '').toLowerCase(), filter: opts ? { type: 'select', val: b => vorqualWert(b, f.name) } : (f.typ === 'datum' ? undefined : { type: 'text', val: b => vorqualWert(b, f.name) }), leerVal: intern ? undefined : b => vorqualWert(b, f.name), cell: b => vorqualCell(b, f, opts) });
+    columns.push({ id: `vq-${f.name}`, label: f.name, umbruch: true, gruppe: 'vorqual', group: 'vorqual', stop: true, title: `${f.name} · Vorqualifizierung`, sortType: 'text', sortVal: b => String(vorqualWert(b, f.name) || '').toLowerCase(), filter: opts ? { type: 'select', val: b => vorqualWert(b, f.name) } : (f.typ === 'datum' ? undefined : { type: 'text', val: b => vorqualWert(b, f.name) }), leerVal: intern ? undefined : b => vorqualWert(b, f.name), leerValKunde: b => vorqualWert(b, f.name), cell: b => vorqualCell(b, f, opts) });
   }
   for (const sp of customSpalten) {
-    columns.push({ id: `cs-${sp.id}`, label: sp.name, umbruch: true, gruppe: 'eigene', stop: !!onSpalte, sortType: 'text', sortVal: b => String((b.spalten_werte || {})[sp.id] || '').toLowerCase(), filter: { type: (sp.typ === 'dropdown' && Array.isArray(sp.optionen)) ? 'select' : 'text', val: b => (b.spalten_werte || {})[sp.id] || '' }, leerVal: intern ? undefined : b => (b.spalten_werte || {})[sp.id], cell: b => customCell(b, sp) });
+    columns.push({ id: `cs-${sp.id}`, label: sp.name, umbruch: true, gruppe: 'eigene', stop: !!onSpalte, sortType: 'text', sortVal: b => String((b.spalten_werte || {})[sp.id] || '').toLowerCase(), filter: { type: (sp.typ === 'dropdown' && Array.isArray(sp.optionen)) ? 'select' : 'text', val: b => (b.spalten_werte || {})[sp.id] || '' }, leerVal: intern ? undefined : b => (b.spalten_werte || {})[sp.id], leerValKunde: b => (b.spalten_werte || {})[sp.id], cell: b => customCell(b, sp) });
   }
   columns.push({ id: 'email', label: 'E-Mail', gruppe: 'standard', stop: true, sortType: 'text', sortVal: b => (b.email || '').toLowerCase(), leerVal: b => b.email, cell: b => b.email ? <a href={`mailto:${b.email}`}>{b.email}</a> : '—' });
   columns.push({ id: 'telefon', label: 'Telefon', gruppe: 'standard', stop: true, sortType: 'text', sortVal: b => (b.telefon || '').toLowerCase(), leerVal: b => b.telefon, cell: b => b.telefon ? <a href={`tel:${b.telefon}`}>{b.telefon}</a> : '—' });
@@ -707,15 +740,31 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
     if (!anz) return <span style={{ color: '#cfcdc7' }}>—</span>;
     return <button type="button" title="Unterlagen in der Akte öffnen" onClick={() => { onAkte?.(b.id); setAkteFocus('anhaenge'); }} style={{ background: 'none', border: 0, cursor: 'pointer', fontSize: 13, color: primary, fontWeight: 700, fontFamily: 'inherit' }}>📎 {anz}</button>;
   } });
-  for (const c of columns) c.leer = typeof c.leerVal === 'function' && bewerbungen.length > 0 && bewerbungen.every(b => istLeerWert(c.leerVal(b)));
+  for (const c of columns) {
+    c.leer = typeof c.leerVal === 'function' && bewerbungen.length > 0 && bewerbungen.every(b => istLeerWert(c.leerVal(b)));
+    // Leer-Regel, wie das Portal sie anwendet (dort gilt sie auch für Vorqual-/eigene Spalten).
+    const lk = c.leerValKunde || c.leerVal;
+    c.leerKunde = typeof lk === 'function' && bewerbungen.length > 0 && bewerbungen.every(b => istLeerWert(lk(b)));
+  }
 
   /* ── Spaltenansicht: Kunde = job.portal_spalten ?? kunde.portal_spalten (DB);
         intern = eigener Satz je Nutzer + Stelle (localStorage), unabhängig vom Kunden. ── */
   const internSchluessel = `bl-spalten-intern-${nutzerId || 'ich'}-${job.id || 'x'}`;
   const [internAnsicht, setInternAnsicht] = useState(() => { try { return JSON.parse(localStorage.getItem(internSchluessel) || 'null'); } catch { return null; } });
+  // „Wie der Kunde" (nur intern): Kunden-Konfiguration (Stelle → Kunde → Standard) schreibgeschützt
+  // anzeigen. Spalten, die es im Portal nicht gibt (interne Arbeits-Spalten, intern-eigene
+  // Spalten, nicht kundensichtbare Vorqual-Felder), fallen dabei weg.
+  const [wieKunde, setWieKunde] = useState(false);
+  const kundeIds = new Set(kundenSpalten?.ids || []);
+  const gibtEsBeimKunden = c => c.gruppe !== 'intern' && c.gruppe !== 'eigene' && (c.gruppe !== 'vorqual' || kundeIds.has(c.id));
+  const kundenModus = intern && !!kundenSpalten && wieKunde;
+  const kundenQuelle = kundenSpalten?.stelle ? 'stelle' : (kundenSpalten?.kunde ? 'kunde' : 'standard');
+  const basisSpalten = kundenModus ? columns.filter(gibtEsBeimKunden).map(c => ({ ...c, leer: c.leerKunde })) : columns;
   const ansichtQuelle = intern ? (internAnsicht ? 'eigene' : null) : (job.portal_spalten ? 'stelle' : (kunde?.portal_spalten ? 'kunde' : null));
-  const ansicht = intern ? internAnsicht : (job.portal_spalten || kunde?.portal_spalten || null);
-  const angewandt = wendeAnsichtAn(columns, ansicht);
+  const ansicht = kundenModus
+    ? (kundenSpalten.stelle || kundenSpalten.kunde || null)
+    : intern ? internAnsicht : (job.portal_spalten || kunde?.portal_spalten || null);
+  const angewandt = wendeAnsichtAn(basisSpalten, ansicht);
   const sichtbareSpalten = angewandt.filter(x => x.sichtbar).map(x => x.col);
   // Scroll-Hinweise: Schatten rechts, solange es weitergeht; Schatten an der
   // Name-Spalte, sobald nach rechts gescrollt wurde.
@@ -795,7 +844,15 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
         .bl-scroll::-webkit-scrollbar-thumb:hover{background:#8f8d87}
         .bl-scroll::-webkit-scrollbar-corner{background:#f1f1ee}
         @supports not selector(::-webkit-scrollbar){.bl-scroll{scrollbar-width:auto;scrollbar-color:#bdbbb5 #f1f1ee}}`}</style>
-      <h2 style={{ margin: '0 0 12px', fontSize: 18 }}>👥 {intern ? 'Bewerbungen' : `${t(kunde, 'Deine', 'Ihre')} Bewerbungen`} ({personenGesamt}{personenGesamt !== bewerbungen.length && <span style={{ fontSize: 13, fontWeight: 400, color: '#9a9994' }}> · {bewerbungen.length} Eingänge</span>})</h2>
+      <h2 style={{ margin: '0 0 12px', fontSize: 18, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <span>👥 {intern ? 'Bewerbungen' : `${t(kunde, 'Deine', 'Ihre')} Bewerbungen`} ({personenGesamt}{personenGesamt !== bewerbungen.length && <span style={{ fontSize: 13, fontWeight: 400, color: '#9a9994' }}> · {bewerbungen.length} Eingänge</span>})</span>
+        {kundenModus && (
+          <span title={`Spalten so, wie ${kundenSpalten.firmenname || 'der Kunde'} sie im Portal sieht (schreibgeschützt). Interne Arbeits-Spalten sind ausgeblendet.`}
+            style={{ fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 100, background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', letterSpacing: 0.2 }}>
+            👁 Kundenansicht · {kundenQuelle === 'stelle' ? 'Auswahl dieser Stelle' : kundenQuelle === 'kunde' ? 'Kunden-Standard' : 'Standard'}
+          </span>
+        )}
+      </h2>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
         {['alle', ...BEARBEITUNG.map(o => o.key)].map(f => {
           const aktiv = filter === f;
@@ -818,9 +875,20 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
           <div style={{ flex: 1, minWidth: 0 }}>
             <FilterBar cols={filterableCols} bewerbungen={bewerbungen} filters={colFilters} setFilters={setColFilters} primary={primary} />
           </div>
-          <button type="button" onClick={() => setSpaltenPanel(true)} title="Spalten ein-/ausblenden und sortieren"
-            style={{ flexShrink: 0, fontSize: 12, padding: '4px 11px', borderRadius: 100, border: '1px solid #ececea', background: ansichtQuelle ? '#f3f6fb' : '#fff', color: '#0a0a0a', cursor: 'pointer', fontWeight: 600, whiteSpace: 'nowrap', marginBottom: 10 }}>
-            ☷ Spalten <span style={{ fontWeight: 400, color: '#9a9994' }}>{sichtbareSpalten.length + 1}/{columns.length + 1}</span>
+          {intern && kundenSpalten && (
+            <button type="button" role="switch" aria-checked={wieKunde} onClick={() => setWieKunde(v => !v)}
+              title={wieKunde ? 'Zurück zur eigenen Spaltenauswahl' : 'Spalten so anzeigen, wie der Kunde sie im Portal sieht (schreibgeschützt)'}
+              style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '4px 11px', borderRadius: 100, border: wieKunde ? '1.5px solid #d97706' : '1px solid #ececea', background: wieKunde ? '#fffbeb' : '#fff', color: '#0a0a0a', cursor: 'pointer', fontWeight: 600, whiteSpace: 'nowrap', marginBottom: 10 }}>
+              <span aria-hidden="true" style={{ position: 'relative', width: 24, height: 14, borderRadius: 100, background: wieKunde ? '#d97706' : '#cfcdc7', transition: 'background .15s' }}>
+                <span style={{ position: 'absolute', top: 2, left: wieKunde ? 12 : 2, width: 10, height: 10, borderRadius: '50%', background: '#fff', transition: 'left .15s' }} />
+              </span>
+              Wie der Kunde
+            </button>
+          )}
+          <button type="button" onClick={() => !kundenModus && setSpaltenPanel(true)} disabled={kundenModus}
+            title={kundenModus ? 'Kundenansicht ist schreibgeschützt. „Wie der Kunde" ausschalten, um die eigene Auswahl zu ändern.' : 'Spalten ein-/ausblenden und sortieren'}
+            style={{ flexShrink: 0, fontSize: 12, padding: '4px 11px', borderRadius: 100, border: '1px solid #ececea', background: (ansichtQuelle && !kundenModus) ? '#f3f6fb' : '#fff', color: kundenModus ? '#9a9994' : '#0a0a0a', cursor: kundenModus ? 'not-allowed' : 'pointer', fontWeight: 600, whiteSpace: 'nowrap', marginBottom: 10 }}>
+            {kundenModus ? '🔒' : '☷'} Spalten <span style={{ fontWeight: 400, color: '#9a9994' }}>{sichtbareSpalten.length + 1}/{basisSpalten.length + 1}</span>
           </button>
         </div>
       )}
@@ -881,7 +949,9 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
       )}
       {spaltenPanel && (
         <SpaltenPanel eintraege={angewandt} intern={intern} quelle={ansichtQuelle} primary={primary}
-          onClose={() => setSpaltenPanel(false)} onSave={speichereAnsicht} />
+          onClose={() => setSpaltenPanel(false)} onSave={speichereAnsicht}
+          gibtEsBeimKunden={gibtEsBeimKunden} firmenname={kundenSpalten?.firmenname}
+          onFuerKunden={intern && kundenSpalten && onKundenStandard ? onKundenStandard : undefined} />
       )}
       {akte && <BewerberAkte bewerbung={akte} job={job} kunde={kunde} primary={primary} modus={modus}
         fruehere={dubletten(akte).filter(x => x.id !== akte.id)}

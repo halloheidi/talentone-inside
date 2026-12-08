@@ -4,6 +4,7 @@
 import { Router } from 'express';
 import { supabase } from '../supabase.js';
 import { effektiveVorqualFelder } from '../vorqualifizierung.js';
+import { normalisiereSpaltenAnsicht } from '../spalten-ansicht.js';
 import { ladeStandardfelder } from '../vorqual-standardfelder.js';
 import { normalizeKriterien, kundenVorqualSpalten, syncKriterienMitFeldern, normalizeKriterienStruktur, prepareKriterienStrukturWrite, diffKriterienStruktur, kriterienErfuellt } from '../kriterien.js';
 import { laufzeitStatus } from '../laufzeit.js';
@@ -2613,14 +2614,6 @@ router.patch('/portal/:token/bewerbung/:bewId/feedback', async (req, res) => {
    auto = nur wegen „bisher leer" aus, folgt weiter der Standardregel.
    ebene 'kunde' gilt für alle Stellen und hebt die Überschreibung DIESER Stelle auf;
    ebene 'stelle' gilt nur für diese Stelle. */
-function normalisiereSpaltenAnsicht(v) {
-  if (v == null) return null;
-  if (typeof v !== 'object' || Array.isArray(v)) return undefined;
-  const liste = (x) => Array.isArray(x)
-    ? [...new Set(x.filter(i => typeof i === 'string' && i.length > 0 && i.length <= 400))].slice(0, 300)
-    : [];
-  return { reihenfolge: liste(v.reihenfolge), ausgeblendet: liste(v.ausgeblendet), auto: liste(v.auto) };
-}
 router.put('/portal/:token/job/:jobId/spalten', async (req, res) => {
   try {
     const kunde = await portalGate(req, res); if (!kunde) return;

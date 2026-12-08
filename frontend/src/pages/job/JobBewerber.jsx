@@ -37,6 +37,7 @@ export default function JobBewerber() {
   const [struktur, setStruktur] = useState({ ko: [], muss: [], wunsch: [], hinweis_freitext: '' });
   const [spalten, setSpalten] = useState([]);
   const [kritLog, setKritLog] = useState(null);    // { kunde_am }
+  const [kundenSpalten, setKundenSpalten] = useState(null); // { stelle, kunde, firmenname, ids } für „Wie der Kunde"
   const [akteBewId, setAkteBewId] = useState(null);
   const [ladeFehler, setLadeFehler] = useState(null);
   const [sp] = useSearchParams();
@@ -48,11 +49,13 @@ export default function JobBewerber() {
   const load = useCallback(async () => {
     setLadeFehler(null);
     try {
-      const [d, k, sp] = await Promise.all([
+      const [d, k, sp, ka] = await Promise.all([
         api(`/bewerbungen/job/${jobId}`),
         api(`/jobs/${jobId}/kriterien`).catch(() => ({})),
         api(`/bewerbungen/job/${jobId}/spalten`).catch(() => ({ spalten: [] })),
+        api(`/bewerbungen/job/${jobId}/kundenansicht`).catch(() => null),
       ]);
+      setKundenSpalten(ka);
       setData(d);
       if (k.kriterien) setStruktur(k.kriterien);
       if (k.log) setKritLog(k.log);
@@ -115,6 +118,11 @@ export default function JobBewerber() {
   // Gesellenwerk-Vormerkung (nur intern): Grund/Notiz + Telefon-Einwilligung.
   const onGesellenwerk = useCallback((bewId, body) => api(`/bewerbungen/${bewId}/gesellenwerk`, { method: 'POST', body }), []);
   const onGesellenwerkOptin = useCallback((bewId) => api(`/bewerbungen/${bewId}/gesellenwerk/optin-mail`, { method: 'POST' }), []);
+  // „Für Kunden übernehmen": interne Auswahl als Kunden-Standard speichern, danach neu laden.
+  const onKundenStandard = useCallback(async (spalten) => {
+    await api(`/bewerbungen/job/${jobId}/kundenansicht`, { method: 'PUT', body: { spalten } });
+    setKundenSpalten(await api(`/bewerbungen/job/${jobId}/kundenansicht`).catch(() => null));
+  }, [jobId]);
   const onSpalte = useCallback((bewId, spalteId, wert) => api(`/bewerbungen/${bewId}/spalten/${spalteId}`, { method: 'PUT', body: { wert } }), []);
   // Intern geschriebene Vorqual-Werte (nicht die Kundenwerte): in notiz.vorqualifizierung_werte mergen.
   const onVorqual = useCallback(async (bewId, feld, wert) => {
@@ -186,6 +194,7 @@ export default function JobBewerber() {
           onPatch={onPatch} onKommentar={onKommentar} onSpalte={onSpalte} onVorqual={onVorqual} onStandardVorqual={onStandardVorqual} onAnruf={onAnruf}
           onGesellenwerk={onGesellenwerk} onGesellenwerkOptin={onGesellenwerkOptin} gwMailReady={!!data.gw_mail_ready}
           onReload={load} nutzerId={user?.id || me?.email || null}
+          kundenSpalten={kundenSpalten} onKundenStandard={onKundenStandard}
         />
       </ListeErrorBoundary>
     </div>

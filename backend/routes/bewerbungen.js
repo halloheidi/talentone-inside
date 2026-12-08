@@ -4,7 +4,8 @@
 import { Router } from 'express';
 import { supabase } from '../supabase.js';
 import { callClaudeWithRetry, parseJsonContent } from '../claude.js';
-import { VORQUAL_STANDARD } from '../vorqualifizierung.js';
+import { VORQUAL_STANDARD, effektiveVorqualFelder } from '../vorqualifizierung.js';
+import { normalisiereSpaltenAnsicht } from '../spalten-ansicht.js';
 import { attachStableAnhaenge } from '../anhaenge.js';
 import { personenGruppen } from '../dubletten.js';
 import { BEARB_RANK, deriveBearbeitung } from '../bewerber-bearbeitung.js';
@@ -367,6 +368,54 @@ typ ist eines von: "text", "dropdown", "datum". Bei "dropdown" zwingend "optione
     console.error('[vorqual-vorschlaege]', err.message);
     res.status(500).json({ error: err.message });
   }
+});
+
+/* ════════════════════ Kundenansicht der Spalten (intern) ════════════════════ */
+
+// Spalten-Ids, die es auch im Kundenportal gibt (Vorqual = kundensichtbare Standardfelder +
+// effektive Vorqual-Felder der Stelle). Standard-/Funnel-Spalten sind in beiden Listen
+// gleich; interne Arbeits-Spalten und intern-eigene Spalten sieht der Kunde nie.
+async function kundenSpaltenIds(job) {
+  const std = await ladeStandardfelder({ nurKunde: true });
+  return [
+    ...std.map(f => `std-${f.id}`),
+    ...effektiveVorqualFelder(job).map(f => `vq-${f.name}`),
+  ];
+}
+
+// GET /api/bewerbungen/job/:jobId/kundenansicht — gespeicherte Spaltenauswahl des Kunden
+// (Stelle überschreibt Kunde; beide null = Standard) für den Schalter „Wie der Kunde".
+router.get('/job/:jobId/kundenansicht', async (req, res) => {
+  try {
+    const { data: job } = await supabase.from('talentone_jobs')
+      .select('id, kunde_id, vorqualifizierung, vorqualifizierung_felder, portal_spalten').eq('id', req.params.jobId).maybeSingle();
+    if (!job) return res.status(404).json({ error: 'Stelle nicht gefunden.' });
+    const { data: kunde } = await supabase.from('talentone_kunden')
+      .select('id, firmenname, portal_spalten').eq('id', job.kunde_id).maybeSingle();
+    res.json({
+      stelle: job.portal_spalten || null,
+      kunde: kunde?.portal_spalten || null,
+      firmenname: kunde?.firmenname || null,
+      ids: await kundenSpaltenIds(job),
+    });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// PUT /api/bewerbungen/job/:jobId/kundenansicht  body: { spalten }
+// „Für Kunden übernehmen": setzt den Kunden-Standard (alle Stellen) und entfernt die
+// eigene Einstellung DIESER Stelle, damit der Kunde die Auswahl hier auch sieht.
+router.put('/job/:jobId/kundenansicht', async (req, res) => {
+  try {
+    const spalten = normalisiereSpaltenAnsicht(req.body?.spalten);
+    if (!spalten) return res.status(400).json({ error: 'Ungültige Spaltenansicht.' });
+    const { data: job } = await supabase.from('talentone_jobs').select('id, kunde_id').eq('id', req.params.jobId).maybeSingle();
+    if (!job?.kunde_id) return res.status(404).json({ error: 'Stelle nicht gefunden.' });
+    const { error } = await supabase.from('talentone_kunden').update({ portal_spalten: spalten }).eq('id', job.kunde_id);
+    if (error) return res.status(500).json({ error: error.message });
+    const { error: e2 } = await supabase.from('talentone_jobs').update({ portal_spalten: null }).eq('id', job.id);
+    if (e2) return res.status(500).json({ error: e2.message });
+    res.json({ ok: true, spalten });
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 /* ════════════════════ Eigene Spalten pro Job ════════════════════ */
