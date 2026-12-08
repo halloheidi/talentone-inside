@@ -1329,13 +1329,13 @@ Sie können alle eingehenden Bewerbungen jederzeit unter dem Link unten einsehen
 }
 
 /* ════════════════════ Creative-Auftrag: reiche Team-Mail ════════════════════
-   Empfaenger: laura.mueller@nowagwirth.de + info@nowagwirth.de.
+   Empfaenger: info@nowagwirth.de.
    Zeigt Kunde, Stelle, Briefing-Zusammenfassung, Fotos-Status, Live-Termin
    und einen Direkt-Link in den Creatives-Tab. Wird sowohl automatisch beim
    Erreichen der Creative-Stufe als auch manuell aus dem Creatives-Tab ausgeloest. */
 export async function sendCreativeAuftragMail({ kunde, job, projekt, fotosVorhanden, creativesUrl, manuell = false }) {
   if (!process.env.RESEND_API_KEY) return null;
-  const to = ['laura.mueller@nowagwirth.de', 'info@nowagwirth.de'];
+  const to = ['info@nowagwirth.de'];
   const brand = getBranding(kunde?.agentur || 'nowagwirth');
   const firma = kunde?.firmenname || 'Kunde';
   const stelle = job?.stelle || 'Stelle';
@@ -1399,10 +1399,10 @@ export async function sendCreativeAuftragMail({ kunde, job, projekt, fotosVorhan
 /* ════════════════════ Team-Alert (intern, keine Kunden-Adresse) ════════════════════
    Kompakte HTML-Mail an das Kreativ-Team — z. B. für den 2-Tage-Reminder
    vorm Go-Live oder für „neuer Kunde, Creatives können erstellt werden".
-   Empfänger sind fix: info@nowagwirth.de + laura.mueller@nowagwirth.de. */
+   Empfänger sind fix: info@nowagwirth.de (+ extraTo). */
 export async function sendTeamAlertMail({ subject, headline, lead, linkUrl, linkLabel = 'Zum Projekt', extraTo = [] }) {
   if (!process.env.RESEND_API_KEY) return null;
-  const to = [...new Set(['info@nowagwirth.de', 'laura.mueller@nowagwirth.de', ...(Array.isArray(extraTo) ? extraTo : [extraTo])].filter(Boolean))];
+  const to = [...new Set(['info@nowagwirth.de', ...(Array.isArray(extraTo) ? extraTo : [extraTo])].filter(Boolean))];
   const brand = getBranding('nowagwirth');
 
   const content = `

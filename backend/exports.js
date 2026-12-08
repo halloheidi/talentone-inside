@@ -24,7 +24,8 @@ import { getInternalBcc, MAIL_BRAND_LOGOS, MAIL_BRAND_ABSENDER, mitAbsendername 
 import { anrede, t, anredePromptHinweis, stripLeadingGreeting } from './anrede.js';
 import { renderEmail } from './email-templates.js';
 
-const VORQUAL_BCC = 'jessica.buchmueller@nowagwirth.de';
+// Früher Jessica (Vorqualifizierung) — Adresse existiert nicht mehr, daher kein Extra-BCC.
+const VORQUAL_BCC = null;
 
 const CLAUDE_MODEL = 'claude-sonnet-4-6';
 const RESEND_API = 'https://api.resend.com/emails';
@@ -403,7 +404,7 @@ ${anhaengeArr.map(a => `<tr><td style="padding:6px 0;font-size:13px;"><a href="$
   const _tplBew = await renderEmail('bewerber_benachrichtigung', kunde, { stelle: job?.stelle || 'Stelle', name_suffix: _nameSuffix });
   const subjekt = _tplBew?.subject || `Neue Bewerbung für ${job?.stelle || 'Stelle'}${_nameSuffix}`;
   // BCC: zentrale Empfänger + Jessica nur wenn Job mit telefonischer Vorqual läuft
-  const extraBcc = job?.vorqualifizierung ? [VORQUAL_BCC] : [];
+  const extraBcc = job?.vorqualifizierung && VORQUAL_BCC ? [VORQUAL_BCC] : [];
   const response = await fetch(RESEND_API, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.RESEND_API_KEY}` },

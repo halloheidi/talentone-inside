@@ -857,7 +857,7 @@ router.post('/:id/send-creative-auftrag', async (req, res) => {
     // Versand-Log
     await supabase.from('talentone_versand').insert({
       job_id: job.id, typ: 'creative_auftrag',
-      empfaenger: 'laura.mueller@nowagwirth.de, info@nowagwirth.de',
+      empfaenger: 'info@nowagwirth.de',
     }).select().maybeSingle();
     res.json({ ok: true });
   } catch (err) {

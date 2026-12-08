@@ -2,7 +2,7 @@
 //
 // Zweck: jeden Werktag um 09:00 Berlin prüfen, welche Projekte einen
 // `live_termin` in genau 2 Tagen haben, und pro Projekt einmal eine Team-
-// Alert-Mail an info@nowagwirth.de + laura.mueller@nowagwirth.de senden.
+// Alert-Mail an info@nowagwirth.de senden.
 // Idempotenz über die neue Spalte `reminder_gesendet_at`.
 
 import { supabase } from './supabase.js';
