@@ -1,0 +1,5 @@
+# Nur für den Dienst "karriere" (Build-Kontext = Repo-Root). Backend/Frontend haben eigene Kontexte.
+*
+!karriere/
+!clivet-karriereseite/build.mjs
+!clivet-karriereseite/src/
