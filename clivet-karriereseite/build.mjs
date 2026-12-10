@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const P = (...p) => path.join(ROOT, ...p);
 const API = 'https://inside.talent-one.de/api/webhooks/ingest';
+const UPLOAD = 'https://inside.talent-one.de/api/webhooks/upload';
 const ZIELE = {
   live: { jobId: '8489dc4f-71e1-41ab-bdfa-86ad8b84a51d', test: false, robots: 'index,follow', url: 'https://karriere.talent-one.de/clivet/' },  // Clivet GmbH
   test: { jobId: '795fe78a-1cbb-4db1-ba8a-c37a3cc063d7', test: true, robots: 'noindex,nofollow', url: 'https://karriere.talent-one.de/clivet-test/' }, // Testbetrieb Wirth (TEST)
@@ -18,22 +19,31 @@ const ZIELE = {
 
 // Stellen wie im bisherigen onepage-Funnel (Wert = Antwort "Position", landet so in Sheet-Spalte A)
 const STELLEN = [
-  { titel: 'Area Sales Manager Applied', ort: 'Süd-West', bereich: 'Vertrieb Außendienst', wert: 'Area Sales Manager Applied - Süd-West' },
-  { titel: 'Area Sales Manager Applied', ort: 'Berlin', bereich: 'Vertrieb Außendienst', wert: 'Area Sales Manager Applied - Berlin' },
-  { titel: 'Area Sales Manager DX', ort: 'Deutschland Mitte / Süd', bereich: 'Vertrieb Außendienst', wert: 'Area Sales Manager DX - Deutschland Mitte / Süd' },
-  { titel: 'Pre Sales DX', ort: 'Norderstedt, Nordhorn oder Heusenstamm', bereich: 'Technischer Vertrieb', wert: 'Pre Sales DX - Norderstedt, Nordhorn oder Heusenstamm' },
-  { titel: 'After Sales Support Applied', ort: 'Norderstedt', bereich: 'Service & Support', wert: 'After Sales Support Applied - Norderstedt' },
+  { titel: 'Area Sales Manager Applied', ort: 'Süd-West', bereich: 'Vertrieb Außendienst', system: 'applied', wert: 'Area Sales Manager Applied - Süd-West' },
+  { titel: 'Area Sales Manager Applied', ort: 'Berlin', bereich: 'Vertrieb Außendienst', system: 'applied', wert: 'Area Sales Manager Applied - Berlin' },
+  { titel: 'Area Sales Manager DX', ort: 'Deutschland Mitte / Süd', bereich: 'Vertrieb Außendienst', system: 'dx', wert: 'Area Sales Manager DX - Deutschland Mitte / Süd' },
+  { titel: 'Pre Sales DX', ort: 'Norderstedt, Nordhorn oder Heusenstamm', bereich: 'Technischer Vertrieb', system: 'dx', wert: 'Pre Sales DX - Norderstedt, Nordhorn oder Heusenstamm' },
+  { titel: 'After Sales Support Applied', ort: 'Norderstedt', bereich: 'Service & Support', system: 'applied', wert: 'After Sales Support Applied - Norderstedt' },
 ];
 const FRAGEN = [
   { id: 'position', label: 'Position', frage: 'Für welche Stelle interessierst du dich?', unter: 'Wähle die Stelle, die am besten zu dir passt.',
     optionen: [...STELLEN.map(s => ({ wert: s.wert })), { wert: 'Initiativbewerbung', zusatz: 'Ich bin offen für andere Aufgaben' }] },
+  // KO-Frage: Wer die Systeme seiner Stelle nicht kennt, ist raus (Wunsch Clivet).
+  // Fragetext und Optionen hängen von der gewählten Stelle ab (system applied|dx, Initiativ = beide).
+  // ko:true wird mitgeschickt → Bewerbung im Tool als KO markiert (ko_kriterium).
+  { id: 'branche', label: 'Branchenerfahrung (Applied/DX)', varianten: {
+    applied: { frage: 'Hast du Erfahrung mit Applied-Systemen?', unter: 'Applied = Kaltwassersysteme.',
+      optionen: [{ wert: 'Ja, ich habe Erfahrung mit Kaltwassersystemen (Applied)' }, { wert: 'Nein, mit Kaltwassersystemen habe ich keine Erfahrung', ko: true }] },
+    dx: { frage: 'Hast du Erfahrung mit DX-Systemen?', unter: 'DX = Split-Klimaanlagen.',
+      optionen: [{ wert: 'Ja, ich habe Erfahrung mit Split-Klimaanlagen (DX)' }, { wert: 'Nein, mit Split-Klimaanlagen habe ich keine Erfahrung', ko: true }] },
+    beide: { frage: 'Mit welchen Systemen hast du Erfahrung?', unter: 'Applied = Kaltwassersysteme, DX = Split-Klimaanlagen.',
+      optionen: [{ wert: 'Kaltwassersysteme (Applied)' }, { wert: 'Split-Klimaanlagen (DX)' }, { wert: 'Mit beiden' }, { wert: 'Mit keinem von beiden', ko: true }] },
+  } },
   { id: 'erfahrung', label: 'Erfahrung', frage: 'Wie viel Berufserfahrung bringst du mit?', unter: 'In Vertrieb, Technik oder einem verwandten Bereich.',
     optionen: ['Weniger als 2 Jahre', '2-4 Jahre', '5 Jahre oder mehr'] },
   { id: 'qualifikation', label: 'Qualifikation', frage: 'Was ist deine höchste Qualifikation?',
     optionen: ['Techniker oder Meister im Bereich Klima-/Kältetechnik', 'Technisches Studium (z. B. Versorgungstechnik, Maschinenbau)',
       'Abgeschlossene technische Berufsausbildung', 'Andere relevante Qualifikation mit technischer Ausrichtung'] },
-  { id: 'branche', label: 'Branchenerfahrung', frage: 'Hast du Erfahrung in der Klima-, Kälte- oder Lüftungstechnik?',
-    optionen: ['Ja, ich komme aus der Branche', 'Ja, aus Heizung / Sanitär / TGA', 'Nein, aus einer anderen technischen Branche'] },
   { id: 'start', label: 'Startzeitpunkt', frage: 'Wann könntest du starten?',
     optionen: ['So bald wie möglich', 'In 1–3 Monaten', 'In mehr als 3 Monaten'] },
 ];
@@ -76,7 +86,7 @@ for (const [name, z] of Object.entries(ZIELE)) {
   const werte = {
     ROBOTS: z.robots, URL: z.url, LOGO: logo(''), LOGO_KLEIN: logo(''), PFEIL, HAKEN, VORTEILE, BAND: band + band.replace(/alt="[^"]*"/g, 'alt="" aria-hidden="true"'),
     STELLEN: json(STELLEN), FRAGEN: json(FRAGEN), ...GRUND_ICONS,
-    KONFIG: json({ endpoint: `${API}?job_id=${z.jobId}`, test: z.test, eventEndpoint: null }),
+    KONFIG: json({ endpoint: `${API}?job_id=${z.jobId}`, upload: `${UPLOAD}?job_id=${z.jobId}`, test: z.test, eventEndpoint: null }),
   };
   const html = tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => { if (!(k in werte)) throw new Error(`Platzhalter {{${k}}} fehlt`); return werte[k]; });
   const out = P('dist', name);

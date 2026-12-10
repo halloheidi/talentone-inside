@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Karriere bei Clivet – Klima für morgen gestalten</title>
-<meta name="description" content="Offene Stellen bei Clivet in Deutschland: Vertrieb, Pre Sales und After Sales Support für Klima- und Lüftungslösungen. Express-Bewerbung in 60 Sekunden – ohne Anschreiben, ohne Lebenslauf.">
+<meta name="description" content="Offene Stellen bei Clivet in Deutschland: Vertrieb, Pre Sales und After Sales Support für Klima- und Lüftungslösungen. Schnell bewerben: ein paar Fragen, Lebenslauf hochladen, fertig – ohne Anschreiben.">
 <meta name="robots" content="{{ROBOTS}}">
 <meta property="og:title" content="Karriere bei Clivet – Klima für morgen gestalten">
-<meta property="og:description" content="Express-Bewerbung in 60 Sekunden – ohne Anschreiben, ohne Lebenslauf.">
+<meta property="og:description" content="Schnell bewerben: ein paar Fragen, Lebenslauf hochladen, fertig – ohne Anschreiben.">
 <link rel="canonical" href="{{URL}}">
 <meta property="og:url" content="{{URL}}">
 <meta property="og:type" content="website">
@@ -247,6 +247,16 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
 .feld input:focus{border-color:var(--blau)}
 .feld .fehlertext{display:none;color:#c0392b;font-size:13px;font-weight:600}
 .feld.fehler input{border-color:#c0392b}.feld.fehler .fehlertext{display:block}
+.feld .label{font-size:13.5px;font-weight:700}
+.dropzone{position:relative;display:flex;align-items:center;gap:14px;border:2px dashed var(--linie);border-radius:12px;padding:14px 16px;cursor:pointer;transition:border-color .15s,background .15s}
+.dropzone:hover,.dropzone:focus-within{border-color:var(--blau);background:var(--eis)}
+.dropzone input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.dropzone svg{flex:none;width:30px;height:30px;color:var(--blau)}
+.dz-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dz-text b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dz-text small{font-size:13px;color:var(--grau)}
+.datei.gewaehlt .dropzone{border-style:solid;border-color:var(--blau);background:var(--eis)}
+.feld.fehler .dropzone{border-color:#c0392b}
 .einwilligung{display:flex;gap:12px;align-items:flex-start;margin-top:16px;font-size:13.5px;color:var(--grau);line-height:1.45}
 .einwilligung input{flex:none;width:20px;height:20px;margin-top:1px;accent-color:var(--blau)}
 .einwilligung.fehler{color:#c0392b}
@@ -294,7 +304,7 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
     </div>
     <div class="hinweis">
       <span>{{HAKEN}} Kein Anschreiben</span>
-      <span>{{HAKEN}} Kein Lebenslauf nötig</span>
+      <span>{{HAKEN}} Lebenslauf einfach hochladen</span>
       <span>{{HAKEN}} Rückmeldung per Telefon</span>
     </div>
   </div>
@@ -333,7 +343,7 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
         <div class="kicker">Offene Stellen</div>
         <h2>Finde deinen Platz bei uns.</h2>
       </div>
-      <p class="lead" style="max-width:420px">Wähle deine Stelle und bewirb dich direkt – ganz ohne Unterlagen.</p>
+      <p class="lead" style="max-width:420px">Wähle deine Stelle und bewirb dich direkt – ohne Anschreiben, nur mit deinem Lebenslauf.</p>
     </div>
     <div class="liste" id="liste"></div>
   </div>
@@ -392,7 +402,7 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
       <div class="kicker">So einfach geht's</div>
       <h2>Bewerben in 60 Sekunden.</h2>
       <ol class="schritte">
-        <li><div><h3>Fragen beantworten</h3><p>Ein paar Klicks zu Stelle, Erfahrung und Qualifikation. Ohne Anschreiben, ohne Lebenslauf.</p></div></li>
+        <li><div><h3>Fragen beantworten</h3><p>Ein paar Klicks zu Stelle, Erfahrung und Qualifikation. Dann noch deinen Lebenslauf hochladen – ein Anschreiben brauchst du nicht.</p></div></li>
         <li><div><h3>Kurzes Telefonat</h3><p>Wir melden uns bei dir und lernen uns in einem kurzen Gespräch kennen.</p></div></li>
         <li><div><h3>Persönliches Kennenlernen</h3><p>Passt es für beide Seiten, laden wir dich zum Gespräch ein – und machen dir ein individuelles Angebot.</p></div></li>
       </ol>
@@ -405,7 +415,7 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
   <div class="wrap">
     <div class="kicker">Fragen & Antworten</div>
     <h2>Alles Wichtige zur Express-Bewerbung.</h2>
-    <details><summary>Wie funktioniert die Express-Bewerbung?</summary><p>Du beantwortest ein paar kurze Fragen und hinterlässt deine Kontaktdaten. Das dauert etwa 60 Sekunden. Anschreiben und Lebenslauf brauchst du dafür nicht.</p></details>
+    <details><summary>Wie funktioniert die Express-Bewerbung?</summary><p>Du beantwortest ein paar kurze Fragen und hinterlässt deine Kontaktdaten. Zum Schluss lädst du deinen Lebenslauf hoch (PDF, Word oder Foto). Mit Lebenslauf griffbereit dauert das rund eine Minute. Ein Anschreiben brauchst du nicht.</p></details>
     <details><summary>Was passiert mit meinen Daten?</summary><p>Deine Angaben werden verschlüsselt übertragen und nur genutzt, um mit dir Kontakt aufzunehmen. Wenn du gerade angestellt bist, behandeln wir deine Bewerbung selbstverständlich vertraulich.</p></details>
     <details><summary>Wie geht es nach der Bewerbung weiter?</summary><p>Wir melden uns telefonisch bei dir. Passt deine Qualifikation zur Stelle, laden wir dich zu einem persönlichen Gespräch ein. Danach bekommst du im besten Fall ein individuelles Angebot.</p></details>
     <details><summary>Muss ich aus der Klimabranche kommen?</summary><p>Erfahrung in Klima-, Kälte- oder Lüftungstechnik hilft, aber eine technische Ausbildung oder ein technisches Studium ist ebenso ein guter Start. Bewirb dich einfach – wir schauen uns jede Bewerbung an.</p></details>
@@ -457,6 +467,13 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
         <div class="feld"><label for="nachname">Nachname</label><input id="nachname" name="nachname" autocomplete="family-name" required><span class="fehlertext">Bitte gib deinen Nachnamen an.</span></div>
         <div class="feld ganz"><label for="telefon">Telefonnummer</label><input id="telefon" name="telefon" type="tel" autocomplete="tel" inputmode="tel" required><span class="fehlertext">Bitte gib eine gültige Telefonnummer an.</span></div>
         <div class="feld ganz"><label for="email">E-Mail-Adresse</label><input id="email" name="email" type="email" autocomplete="email" required><span class="fehlertext">Bitte gib eine gültige E-Mail-Adresse an.</span></div>
+        <div class="feld ganz datei"><span class="label">Lebenslauf</span>
+          <label class="dropzone" for="lebenslauf">
+            <input id="lebenslauf" name="lebenslauf" type="file" accept=".pdf,.doc,.docx,.odt,.jpg,.jpeg,.png,.heic,application/pdf,image/*">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 17v-6M9.5 13.5 12 11l2.5 2.5"/></svg>
+            <span class="dz-text"><b id="dateiName">Lebenslauf hochladen</b><small id="dateiInfo">PDF, Word oder Foto · max. 10 MB</small></span>
+          </label>
+          <span class="fehlertext">Bitte lade deinen Lebenslauf hoch.</span></div>
       </div>
       <input class="hp" name="firma_website" tabindex="-1" autocomplete="off" aria-hidden="true">
       <label class="einwilligung"><input type="checkbox" name="datenschutz" required><span>Ich bin einverstanden, dass Clivet meine Angaben zur Bearbeitung meiner Bewerbung verwendet und mich dazu kontaktiert. Mehr in der <a href="https://clivet.de/privacy/datenschutzerklarung" target="_blank" rel="noopener">Datenschutzerklärung</a>.</span></label>
@@ -501,22 +518,38 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
 
   // Quiz-Schritte bauen
   const schritteEl = document.getElementById('schritte');
+  const optionHtml = o => `<button type="button" class="option" data-wert="${esc(o.wert || o)}"${o.ko ? ' data-ko="1"' : ''}><span class="punkt"></span><span>${esc(o.wert || o)}</span></button>`;
   schritteEl.innerHTML = FRAGEN.map(f => `
     <div class="schritt" data-name="${f.id}">
-      <h3>${esc(f.frage)}</h3>
-      ${f.unter ? `<p class="unter">${esc(f.unter)}</p>` : ''}
-      <div class="optionen">${f.optionen.map(o => `<button type="button" class="option" data-wert="${esc(o.wert || o)}"><span class="punkt"></span><span>${esc(o.wert || o)}${o.zusatz ? `` : ''}</span></button>`).join('')}</div>
+      <h3>${f.frage ? esc(f.frage) : ''}</h3>
+      <p class="unter"${f.unter || f.varianten ? '' : ' hidden'}>${f.unter ? esc(f.unter) : ''}</p>
+      <div class="optionen">${(f.optionen || []).map(optionHtml).join('')}</div>
     </div>`).join('');
+  // Fragen mit Varianten (z. B. Applied/DX je Stelle) vor dem Anzeigen passend füllen
+  const systemFuer = wert => STELLEN.find(s => s.wert === wert)?.system || 'beide';
+  function fuelleVariante(id) {
+    const f = FRAGEN.find(x => x.id === id); if (!f?.varianten) return;
+    const v = f.varianten[systemFuer(antworten.position)] || f.varianten.beide;
+    const el = form.querySelector(`[data-name="${id}"]`);
+    if (el.dataset.variante === JSON.stringify(v)) return;
+    el.dataset.variante = JSON.stringify(v);
+    el.querySelector('h3').textContent = v.frage;
+    el.querySelector('.unter').textContent = v.unter || '';
+    el.querySelector('.optionen').innerHTML = v.optionen.map(optionHtml).join('');
+    delete antworten[id]; delete koAntwort[id];
+  }
 
   const quiz = document.getElementById('quiz');
   const form = document.getElementById('form');
   const alle = () => [...form.querySelectorAll('.schritt')];
   const antworten = {};
+  const koAntwort = {};
   let verlauf = [];
   let zuletzt = null;
   const reihenfolge = () => [...FRAGEN.map(f => f.id), 'kontakt'];
 
   function zeige(name) {
+    fuelleVariante(name);
     alle().forEach(s => s.classList.toggle('aktiv', s.dataset.name === name));
     const r = reihenfolge(), i = r.indexOf(name), gesamt = r.length;
     const fertig = name === 'danke';
@@ -532,7 +565,7 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
 
   function oeffne(stelle) {
     zuletzt = document.activeElement;
-    if (aktuell() === 'danke') { form.reset(); Object.keys(antworten).forEach(k => delete antworten[k]); form.querySelectorAll('.gewaehlt').forEach(x => x.classList.remove('gewaehlt')); }
+    if (aktuell() === 'danke') { form.reset(); zeigeDatei(); Object.keys(antworten).forEach(k => delete antworten[k]); Object.keys(koAntwort).forEach(k => delete koAntwort[k]); form.querySelectorAll('.gewaehlt').forEach(x => x.classList.remove('gewaehlt')); }
     verlauf = [];
     quiz.classList.add('offen'); document.body.style.overflow = 'hidden';
     if (stelle) {
@@ -558,6 +591,7 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
     const s = o.closest('.schritt'); const id = s.dataset.name;
     s.querySelectorAll('.option').forEach(x => x.classList.toggle('gewaehlt', x === o));
     antworten[id] = o.dataset.wert;
+    koAntwort[id] = o.dataset.ko === '1';
     const r = reihenfolge(); const naechster = r[r.indexOf(id) + 1];
     setTimeout(() => weiter(naechster), 230);
   });
@@ -573,6 +607,13 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
     for (const [n, f] of Object.entries(pruef)) {
       const gut = f(form[n].value); form[n].closest('.feld').classList.toggle('fehler', !gut); if (!gut && ok) { form[n].focus(); ok = false; }
     }
+    const datei = form.lebenslauf.files[0];
+    const dateiFehler = !datei ? 'Bitte lade deinen Lebenslauf hoch.'
+      : datei.size > 10 * 1024 * 1024 ? 'Die Datei ist zu groß (max. 10 MB).'
+      : !/\.(pdf|docx?|odt|jpe?g|png|heic)$/i.test(datei.name) ? 'Bitte lade eine PDF-, Word- oder Bilddatei hoch.' : '';
+    const dateiFeld = form.lebenslauf.closest('.feld');
+    dateiFeld.classList.toggle('fehler', !!dateiFehler); dateiFeld.querySelector('.fehlertext').textContent = dateiFehler;
+    if (dateiFehler && ok) { form.lebenslauf.focus(); ok = false; }
     const ds = form.datenschutz.checked; form.datenschutz.closest('.einwilligung').classList.toggle('fehler', !ds); if (!ds) ok = false;
     if (!ok) return;
     if (form.firma_website.value) { zeigeDanke(); return; } // Bot-Falle
@@ -585,12 +626,21 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
       email: { title: 'E-Mail', value: form.email.value.trim() },
       phone: { title: 'Telefon', value: form.telefon.value.trim() },
     };
-    FRAGEN.forEach(f => { if (antworten[f.id]) profile[f.id] = { title: f.label, value: antworten[f.id] }; });
+    FRAGEN.forEach(f => { if (antworten[f.id]) profile[f.id] = { title: f.label, value: antworten[f.id], ...(koAntwort[f.id] ? { ko: true } : {}) }; });
     const q = new URLSearchParams(location.search);
     const body = { profile, quelle: 'Karriereseite Clivet', seite: location.href.split('#')[0], datenschutz_zugestimmt: true };
     ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid'].forEach(k => { if (q.get(k)) body[k] = q.get(k); });
     if (KONFIG.test) body.test = true;
     try {
+      // 1) Lebenslauf hochladen (privat gespeichert), 2) Bewerbung mit Datei-Verweis senden
+      knopf.firstChild.textContent = 'Lebenslauf wird hochgeladen … ';
+      const up = await fetch(`${KONFIG.upload}&name=${encodeURIComponent(datei.name)}`, { method: 'POST', headers: { 'Content-Type': datei.type || 'application/octet-stream' }, body: datei });
+      const uj = await up.json().catch(() => ({}));
+      if (!up.ok || !uj.ok || !uj.url) {
+        const e = new Error(uj.error || ('Upload HTTP ' + up.status)); e.nutzer = up.status >= 400 && up.status < 500 && uj.error; throw e;
+      }
+      body.Lebenslauf = { url: uj.url, name: datei.name };
+      knopf.firstChild.textContent = 'Wird gesendet … ';
       const r = await fetch(KONFIG.endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok || j.skipped) throw new Error(j.error || j.skipped || ('HTTP ' + r.status));
@@ -598,10 +648,18 @@ footer .gender{flex-basis:100%;font-size:12.5px;opacity:.7}
       try { window.fbq && fbq('track', 'Lead'); } catch (_) {}
     } catch (err) {
       console.error('Bewerbung fehlgeschlagen', err);
-      meldung.textContent = 'Das hat leider nicht geklappt. Bitte prüfe deine Internetverbindung und versuche es noch einmal.';
+      meldung.textContent = err.nutzer ? err.nutzer : 'Das hat leider nicht geklappt. Bitte prüfe deine Internetverbindung und versuche es noch einmal.';
       meldung.classList.add('an');
     } finally { knopf.disabled = false; knopf.firstChild.textContent = 'Bewerbung absenden '; }
   });
+  function zeigeDatei() {
+    const d = form.lebenslauf.files[0], feld = form.lebenslauf.closest('.feld');
+    feld.classList.toggle('gewaehlt', !!d);
+    document.getElementById('dateiName').textContent = d ? d.name : 'Lebenslauf hochladen';
+    document.getElementById('dateiInfo').textContent = d ? `${d.size < 1024 * 1024 ? Math.max(1, Math.round(d.size / 1024)) + ' KB' : (d.size / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB'} · zum Ändern antippen` : 'PDF, Word oder Foto · max. 10 MB';
+    if (d) feld.classList.remove('fehler');
+  }
+  form.lebenslauf.addEventListener('change', zeigeDatei);
   function zeigeDanke() { document.getElementById('dankeName').textContent = form.vorname.value.trim(); verlauf = []; zeige('danke'); }
 
   // Funnel-Tracking (anonym, ohne Cookies)

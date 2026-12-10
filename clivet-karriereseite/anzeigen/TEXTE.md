@@ -25,7 +25,7 @@ Wir suchen (m/w/d):
 
 Das bekommst du: übertarifliches Gehalt, unbefristeter Vertrag, 30 Tage Urlaub, Onboarding in unserem Headquarter in Italien und je nach Position einen Dienstwagen, auch zur privaten Nutzung.
 
-👉 Ohne Lebenslauf bewerben, in 60 Sekunden.
+👉 Ohne Anschreiben bewerben, in 60 Sekunden.
 
 ## Primärtext B – Vorteile zuerst
 Spannende Jobs im Vertrieb bei Clivet. Kurz und ehrlich, was dich erwartet: 👇
@@ -39,13 +39,13 @@ Spannende Jobs im Vertrieb bei Clivet. Kurz und ehrlich, was dich erwartet: 👇
 
 Offen sind Stellen als Area Sales Manager, im Pre Sales und im After Sales Support, deutschlandweit.
 
-👉 Ohne Lebenslauf bewerben, in 60 Sekunden.
+👉 Ohne Anschreiben bewerben, in 60 Sekunden.
 
 ## Primärtext C – kurz
 Du willst im Vertrieb mehr gestalten als verwalten? 🎯
 Clivet sucht Verstärkung im Vertrieb: Area Sales Manager, Pre Sales und After Sales Support, deutschlandweit.
 Top-Vergütung · 30 Tage Urlaub · unbefristet.
-👉 In 60 Sekunden bewerben, ohne Lebenslauf.
+👉 In 60 Sekunden bewerben, ohne Anschreiben.
 
 ---
 
@@ -56,7 +56,7 @@ Top-Vergütung · 30 Tage Urlaub · unbefristet.
 
 **Beschreibungen:**
 - Deutschlandweit · Vollzeit · (m/w/d)
-- Ohne Lebenslauf bewerben
+- Ohne Anschreiben bewerben
 
 ---
 

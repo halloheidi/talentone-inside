@@ -6,7 +6,8 @@
 import express, { Router } from 'express';
 import { supabase } from '../supabase.js';
 import { extractStelle } from '../sheets-mapping.js';
-import { extractAnhaenge, spiegeleAnhaenge } from '../anhaenge.js';
+import { extractAnhaenge, spiegeleAnhaenge, ANHAENGE_BUCKET } from '../anhaenge.js';
+import { ensureBucket, uploadBuffer, createSignedUrl } from '../storage.js';
 import { bewerbungsEmpfaenger, parseEmpfaenger, ladeVollstaendigenJob } from '../bewerbungs-empfaenger.js';
 
 const router = Router();
@@ -246,6 +247,9 @@ export function extractContact(body) {
     antworten.push({
       frage_text: String(frage).trim(),
       antwort: typeof antwort === 'object' ? JSON.stringify(antwort) : String(antwort).trim(),
+      // Selbst gehostete Karriereseiten markieren KO-Antworten direkt ({title, value, ko:true}).
+      // Kann eine Bewerbung nur verschlechtern, nie aufwerten → unkritisch.
+      ...(v.ko === true ? { ko: true } : {}),
     });
   }
 
@@ -452,6 +456,7 @@ export function evaluateKoKriterium(antworten, funnel) {
   const norm = s => String(s || '').trim().toLowerCase();
   let ko = false;
   const marked = (Array.isArray(antworten) ? antworten : []).map(a => {
+    if (a?.ko === true) { ko = true; return a; } // vom Funnel selbst als KO markiert
     if (!questions.length) return a;
     const q = questions.find(q => norm(q.text) === norm(a.frage_text));
     const opt = q && Array.isArray(q.options) ? q.options.find(o => norm(o.text) === norm(a.antwort)) : null;
@@ -833,6 +838,78 @@ router.post('/funnel-event', express.text({ type: () => true, limit: '2kb' }), (
         .upsert({ job_id, session_id, event }, { onConflict: 'job_id,session_id,event', ignoreDuplicates: true });
     } catch (e) { console.warn('[funnel-event]', e.message); }
   })();
+});
+
+/* POST /api/webhooks/upload?job_id=<uuid>&name=<dateiname>
+   Lebenslauf-Upload für selbst gehostete Karriereseiten. Body = Datei-Bytes (Content-Type
+   = Dateityp). Legt die Datei privat im Anhang-Bucket unter eingang/<job_id>/ ab und gibt
+   eine 7 Tage gültige Signed URL zurück. Die Seite schickt sie beim Absenden als
+   Top-Level-Feld  "Lebenslauf": { url, name }  mit; der Ingest (extractAnhaenge →
+   spiegeleAnhaenge) übernimmt die Datei dann wie jeden anderen Bewerber-Anhang.
+   Schutz: nur bekannte Jobs, max. 10 MB, Dateityp per Endung UND Datei-Signatur,
+   max. 20 Uploads je IP in 10 Minuten. */
+const UPLOAD_MAX = 10 * 1024 * 1024;
+const UPLOAD_TYPEN = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  odt: 'application/vnd.oasis.opendocument.text',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', heic: 'image/heic',
+};
+// Datei-Signaturen (erste Bytes) je Endung — verhindert umbenannte Fremddateien.
+export function uploadSignaturPasst(ext, buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return false;
+  const hex = buf.subarray(0, 8).toString('hex');
+  switch (ext) {
+    case 'pdf': return buf.subarray(0, 5).toString('latin1') === '%PDF-';
+    case 'docx': case 'odt': return hex.startsWith('504b0304'); // ZIP
+    case 'doc': return hex.startsWith('d0cf11e0a1b11ae1');      // OLE2
+    case 'jpg': case 'jpeg': return hex.startsWith('ffd8ff');
+    case 'png': return hex.startsWith('89504e470d0a1a0a');
+    case 'heic': return buf.subarray(4, 8).toString('latin1') === 'ftyp';
+    default: return false;
+  }
+}
+const uploadZaehler = new Map(); // ip → Zeitstempel der letzten Uploads
+function uploadLimitErreicht(ip) {
+  const jetzt = Date.now();
+  const liste = (uploadZaehler.get(ip) || []).filter(t => jetzt - t < 10 * 60 * 1000);
+  liste.push(jetzt);
+  if (uploadZaehler.size > 5000) uploadZaehler.clear();
+  uploadZaehler.set(ip, liste);
+  return liste.length > 20;
+}
+router.post('/upload', express.raw({ type: () => true, limit: UPLOAD_MAX }), async (req, res) => {
+  try {
+    const job_id = String(req.query.job_id || '');
+    if (!/^[0-9a-f-]{36}$/i.test(job_id)) return res.status(400).json({ ok: false, error: 'job_id fehlt.' });
+    const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || 'unbekannt';
+    if (uploadLimitErreicht(ip)) return res.status(429).json({ ok: false, error: 'Zu viele Uploads. Bitte später erneut versuchen.' });
+
+    const buffer = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buffer?.length) return res.status(400).json({ ok: false, error: 'Leere Datei.' });
+    if (buffer.length > UPLOAD_MAX) return res.status(413).json({ ok: false, error: 'Datei zu groß (max. 10 MB).' });
+
+    const name = String(req.query.name || 'lebenslauf').slice(0, 200);
+    const ext = (name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
+    if (!UPLOAD_TYPEN[ext]) return res.status(415).json({ ok: false, error: 'Bitte PDF, Word-Datei oder Foto hochladen.' });
+    if (!uploadSignaturPasst(ext, buffer)) return res.status(415).json({ ok: false, error: 'Die Datei scheint beschädigt oder kein gültiges Dokument zu sein.' });
+
+    const { data: job } = await supabase.from('talentone_jobs').select('id').eq('id', job_id).maybeSingle();
+    if (!job) return res.status(404).json({ ok: false, error: 'Stelle nicht gefunden.' });
+
+    const stem = name.replace(/\.[^.]+$/, '').normalize('NFKD').replace(/[^\w-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'lebenslauf';
+    const path = `eingang/${job_id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${stem}.${ext}`;
+    try { await ensureBucket(ANHAENGE_BUCKET, { isPublic: false }); } catch (e) { console.warn('[upload] ensureBucket:', e.message); }
+    await uploadBuffer({ bucket: ANHAENGE_BUCKET, path, buffer, contentType: UPLOAD_TYPEN[ext] });
+    const url = await createSignedUrl({ bucket: ANHAENGE_BUCKET, path, expiresIn: 7 * 24 * 3600 });
+    if (!url) throw new Error('Signed URL fehlgeschlagen');
+    console.log(`[upload] Job ${job_id}: ${path} (${Math.round(buffer.length / 1024)} KB)`);
+    return res.status(201).json({ ok: true, url, name });
+  } catch (e) {
+    console.error('[upload]', e.message);
+    return res.status(500).json({ ok: false, error: 'Upload fehlgeschlagen.' });
+  }
 });
 
 export default router;
