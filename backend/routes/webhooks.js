@@ -8,6 +8,7 @@ import { supabase } from '../supabase.js';
 import { extractStelle } from '../sheets-mapping.js';
 import { extractAnhaenge, spiegeleAnhaenge, ANHAENGE_BUCKET } from '../anhaenge.js';
 import { ensureBucket, uploadBuffer, createSignedUrl } from '../storage.js';
+import { istZuordnungUnklar } from '../zuordnung.js';
 import { bewerbungsEmpfaenger, parseEmpfaenger, ladeVollstaendigenJob } from '../bewerbungs-empfaenger.js';
 
 const router = Router();
@@ -795,7 +796,12 @@ async function ingestHandler(req, res) {
       }
       // Zuordnung unsicher? Override aus dem Kunde-Fallback hat Vorrang, sonst:
       // Perspective-Payload ohne funnelId-Match.
-      const unklar = zuordnungUnklarOverride !== null ? zuordnungUnklarOverride : (!!pFunnelId && !funnel);
+      // Perspective-Payload ohne funnelId-Match — außer die Stelle kam ausdrücklich per ?job_id.
+      const unklar = zuordnungUnklarOverride !== null ? zuordnungUnklarOverride
+        : istZuordnungUnklar({ pFunnelId, funnel, jobIdParam: job_id, job });
+      if (pFunnelId && !funnel && !unklar) {
+        console.log(`[webhooks/ingest] Funnel ${pFunnelId} nicht in Inside hinterlegt, Stelle per ?job_id eindeutig (${job.id}) — keine Unklar-Markierung.`);
+      }
       const bew = await insertBewerbungUndBenachrichtige({ contact, job, funnel: koFunnel, zuordnungUnklar: unklar, warnAntwort: warnAntwortOverride, rawBody: b });
       return res.status(201).json({ ok: true, routed: 'bewerbung', bewerbung_id: bew.id, job_id: job.id, zuordnung_unklar: unklar });
     }
