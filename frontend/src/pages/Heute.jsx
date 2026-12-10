@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef, useLayoutEffect } from 'react';
+import { LiegtKachel } from '../components/Liegenbleiber.jsx';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import PageContainer from '../components/PageContainer.jsx';
@@ -316,6 +317,8 @@ export default function Heute() {
         </div>
 
         {error && <div className="alert alert-error">{error}</div>}
+        {/* Liegenbleiber-Wächter: immer oben, nicht ausblendbar/wegklickbar. */}
+        <LiegtKachel items={data?.liegenbleiber} onAbgebrochen={(id) => setData(d => ({ ...d, liegenbleiber: (d?.liegenbleiber || []).filter(x => x.job_id !== id) }))} />
 
         {/* Festes Kachelraster */}
         <HeuteLaeufe />

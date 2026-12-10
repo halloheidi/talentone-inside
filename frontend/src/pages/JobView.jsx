@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { LiegenPause } from '../components/Liegenbleiber.jsx';
 import { Link, NavLink, Outlet, useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
@@ -431,6 +432,7 @@ const STATUS_LABELS = {
   pausiert: 'Pausiert',
   hold: 'Hold',
   abgeschlossen: 'Abgeschlossen',
+  abgebrochen: 'Abgebrochen',
 };
 
 function UebertragenButton({ jobId, onCreated }) {
@@ -894,6 +896,7 @@ export default function JobView() {
             ) : (
               <div className="job-nav-badges"><UebertragenButton jobId={jobId} onCreated={setProjekt} /></div>
             )}
+            <LiegenPause job={job} onChange={setJob} />
           </div>
           <nav className="job-nav-list">
             {sichtbareTabs.map(t => {

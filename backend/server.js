@@ -52,6 +52,7 @@ import { startReminderScheduler } from './billing-reminder.js';
 import { startLiveTerminReminderScheduler } from './live-termin-reminder.js';
 import { startWeeklyCloseSummaryScheduler } from './weekly-close-summary.js';
 import { startEntwurfsReminderScheduler } from './entwurfs-reminder.js';
+import { startLiegenbleiberScheduler } from './liegenbleiber.js';
 import { startDailyBewerbungsReportScheduler } from './daily-bewerbungs-report.js';
 import { startWeeklyBewerbungsReportScheduler } from './weekly-bewerbungs-report.js';
 import { startEigeneLeadsScheduler } from './eigene-leads-scheduler.js';
@@ -229,6 +230,7 @@ app.listen(PORT, () => {
   startLiveTerminReminderScheduler();
   startWeeklyCloseSummaryScheduler();
   startEntwurfsReminderScheduler();
+  startLiegenbleiberScheduler();
   startDailyBewerbungsReportScheduler();
   startWeeklyBewerbungsReportScheduler();
   startEigeneLeadsScheduler();

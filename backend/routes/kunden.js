@@ -5,6 +5,7 @@ import { extractFromUrl, extractFromFile, toKunde, toJob } from '../extractor.js
 import { uploadBuffer, deleteFromBucket, safeFilenameStem } from '../storage.js';
 import { laufzeitStatus } from '../laufzeit.js';
 import { getKanban, setKanban, getLaufzeit, setLaufzeit } from '../kanban-cache.js';
+import { berechneLiegenbleiber } from '../liegenbleiber.js';
 import { personenGruppen, anzahlPersonen } from '../dubletten.js';
 import { deriveBearbeitung, BEARB_RANK } from '../bewerber-bearbeitung.js';
 import { normalizeImageForStorage } from '../imageops.js';
@@ -346,6 +347,11 @@ router.get('/kanban', async (req, res) => {
     const jobIds = (jobs || []).map(j => j.id);
     // Umbau: Stellen-Chips je Kunde (Status vom verknüpften Projekt der Stelle).
     const stellenByKunde = {};
+    // Liegenbleiber-Wächter: rotes Badge je Stelle (best-effort, nie blockierend).
+    const liegtByJob = {};
+    try {
+      for (const l of await berechneLiegenbleiber()) liegtByJob[l.job_id] = { stufe: l.stufe_label, werktage: l.werktage, ebene: l.ebene };
+    } catch (e) { console.warn('[kunden/kanban] liegenbleiber:', e.message); }
     for (const j of (jobs || [])) {
       const p = j.projekt_id ? projektById[j.projekt_id] : null;
       (stellenByKunde[j.kunde_id] ||= []).push({
@@ -354,6 +360,7 @@ router.get('/kanban', async (req, res) => {
         status: p?.status || null,
         laufzeit_kurz: j.projekt_id ? (laufzeitKurz[j.projekt_id] || null) : null,
         hinweise: j.projekt_id ? (hinweise[j.projekt_id] || []) : [],
+        liegt: liegtByJob[j.id] || null,
       });
     }
     const bew7 = {}, bewGes = {}, bew7Eing = {}, bewGesEing = {};

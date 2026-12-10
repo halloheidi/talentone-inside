@@ -11,7 +11,7 @@ import { supabase } from './supabase.js';
 export const PROJEKTE_STATI = [
   'vorbereitung', 'kickoff_vereinbart', 'onboarding', 'golive_vereinbart',
   'warte_auf_go', 'feedbackschleife', 'go',
-  'live', 'pausiert', 'hold', 'abgeschlossen',
+  'live', 'pausiert', 'hold', 'abgeschlossen', 'abgebrochen',
 ];
 
 export async function anlageKundeProjektJob({ kundeData, jobData, meta = {} }) {

@@ -126,6 +126,7 @@ function berechneSchritt(ctx) {
   }
   if (projekt?.status === 'pausiert')     return { ...REGEL_BY_KEY.pausiert };
   if (projekt?.status === 'abgeschlossen') return { ...REGEL_BY_KEY.abgeschlossen };
+  if (projekt?.status === 'abgebrochen')   return { ...REGEL_BY_KEY.abgeschlossen, icon: '✖', label: 'Abgebrochen' };
   if (projekt?.status === 'go')            return { ...REGEL_BY_KEY.bereit_golive };
 
   // Kunde wartet auf Formular

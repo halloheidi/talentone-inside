@@ -1596,6 +1596,7 @@ const PROJEKT_STATUS_META = {
   pausiert:          { emoji: '⏸', label: 'Pausiert',          bg: '#fee2e2', color: '#991b1b' },
   hold:              { emoji: '🟨', label: 'Hold',              bg: '#fef3c7', color: '#92400e' },
   abgeschlossen:     { emoji: '🏁', label: 'Abgeschlossen',     bg: '#d1fae5', color: '#065f46' },
+  abgebrochen:       { emoji: '✖', label: 'Abgebrochen',       bg: '#f3f4f6', color: '#4b5563' },
 };
 
 /* ═══════════ Stellen-Karten (Teil-2-Umbau) ═══════════

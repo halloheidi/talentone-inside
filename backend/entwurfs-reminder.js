@@ -20,7 +20,9 @@ async function fetchCandidates() {
   const { data: versand } = await supabase
     .from('talentone_versand')
     .select('id, job_id, typ, created_at, empfaenger')
-    .or('typ.like.entwurf_runde_%,typ.like.update_runde_%')
+    // Entwurfs-Runden übernimmt seit 12/2026 der Liegenbleiber-Wächter (Stufe b:
+    // Kunden-Erinnerung nach 4, Eskalation nach 7 Werktagen) — hier nur noch Updates.
+    .like('typ', 'update_runde_%')
     .lt('created_at', seit)
     .order('created_at', { ascending: false });
   if (!versand?.length) return [];

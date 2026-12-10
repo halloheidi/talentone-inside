@@ -16,6 +16,7 @@ const STATUS_LABELS = {
   vorbereitung: 'Vorbereitung', kickoff_vereinbart: 'Kick-Off vereinbart', onboarding: 'Onboarding',
   golive_vereinbart: 'Go-Live vereinbart', warte_auf_go: 'Warte auf Go!', go: 'Go', live: 'Live',
   feedbackschleife: 'Feedbackschleife', pausiert: 'Pausiert', hold: 'Hold', abgeschlossen: 'Abgeschlossen',
+  abgebrochen: 'Abgebrochen',
 };
 const HINWEIS_TEXT = {
   kein_vertragsmodell: 'ℹ️ Kein Vertragsmodell gewählt.',
@@ -114,6 +115,8 @@ export default function JobVertragStatus() {
         <label><span style={lbl}>Feinstatus</span>
           <select className="cell-input" value={projekt.status || ''} onChange={field('status')}>
             {STATUS.map(s => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
+            {/* „Abgebrochen" nur anzeigen, wenn gesetzt — setzen geht nur mit Pflichtgrund über die Liegt-zu-lange-Kachel. */}
+            {projekt?.status === 'abgebrochen' && <option value="abgebrochen" disabled>Abgebrochen</option>}
           </select>
         </label>
         <p className="pane-hint" style={{ marginTop: 6 }}>Wechsel nach/von „Pausiert" legt bzw. schließt automatisch eine Pause (wie im Kanban).</p>

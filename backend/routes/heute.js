@@ -4,6 +4,7 @@
 import { Router } from 'express';
 import { supabase } from '../supabase.js';
 import { buildHeute } from '../heute.js';
+import { berechneLiegenbleiber, runLiegenbleiber } from '../liegenbleiber.js';
 import { setTaskComplete } from '../close.js';
 import { SECRET_KEYS, setSecret, clearSecret, secretStatus } from '../settings-secrets.js';
 import { qontoUebersicht, zuordnenManuell, runQontoScan, getQontoFlag, setQontoFlag } from '../qonto.js';
@@ -38,9 +39,14 @@ router.get('/', async (req, res) => {
       data = await buildHeute({ userEmail: email });
       _cache.set(email, { ts: Date.now(), data });
     }
-    const [erledigt_keys, todos] = await Promise.all([ladeErledigt(email), ladeTodos(email)]);
+    const [erledigt_keys, todos, liegenbleiber] = await Promise.all([
+      ladeErledigt(email), ladeTodos(email),
+      // Live (nicht im 5-Min-Cache): Pause/neue Runde soll sofort wirken.
+      berechneLiegenbleiber().catch(e => { console.warn('[heute] liegenbleiber:', e.message); return []; }),
+    ]);
     res.json({
       ...data,
+      liegenbleiber,
       cached: !refresh && !!cached && data === cached?.data,
       cache_alter_sekunden: cached ? Math.round((Date.now() - cached.ts) / 1000) : 0,
       erledigt_keys, todos,
@@ -49,6 +55,12 @@ router.get('/', async (req, res) => {
     console.error('[heute]', err.message);
     res.status(500).json({ error: err.message });
   }
+});
+
+/* Liegenbleiber: Trockenlauf-Bericht (versendet nichts, schreibt nichts). */
+router.get('/liegenbleiber/bericht', async (_req, res) => {
+  try { res.json(await runLiegenbleiber({ trocken: true })); }
+  catch (err) { console.error('[heute/liegenbleiber]', err.message); res.status(500).json({ error: err.message }); }
 });
 
 /* ───── „Erledigt heute ausblenden" (pro Nutzer + Tag) ───── */

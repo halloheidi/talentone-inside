@@ -19,6 +19,7 @@ const PROJEKTE_STATI = [
   'go',                // Kunde hat freigegeben, bereit zum Schalten
   'live',
   'pausiert', 'hold', 'abgeschlossen',
+  'abgebrochen',       // Endstatus mit Pflichtgrund (POST /jobs/:id/abbrechen)
 ];
 
 const ALLOWED_FIELDS = [

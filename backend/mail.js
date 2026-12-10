@@ -1400,9 +1400,11 @@ export async function sendCreativeAuftragMail({ kunde, job, projekt, fotosVorhan
    Kompakte HTML-Mail an das Kreativ-Team — z. B. für den 2-Tage-Reminder
    vorm Go-Live oder für „neuer Kunde, Creatives können erstellt werden".
    Empfänger sind fix: info@nowagwirth.de (+ extraTo). */
-export async function sendTeamAlertMail({ subject, headline, lead, linkUrl, linkLabel = 'Zum Projekt', extraTo = [] }) {
+export async function sendTeamAlertMail({ subject, headline, lead, linkUrl, linkLabel = 'Zum Projekt', extraTo = [], toOverride = null, extraHtml = '', extraText = '' }) {
   if (!process.env.RESEND_API_KEY) return null;
-  const to = [...new Set(['info@nowagwirth.de', ...(Array.isArray(extraTo) ? extraTo : [extraTo])].filter(Boolean))];
+  // toOverride: komplette Empfängerliste (z. B. aus talentone_settings) statt info@.
+  const basis = Array.isArray(toOverride) && toOverride.length ? toOverride : ['info@nowagwirth.de'];
+  const to = [...new Set([...basis, ...(Array.isArray(extraTo) ? extraTo : [extraTo])].filter(Boolean))];
   const brand = getBranding('nowagwirth');
 
   const content = `
@@ -1411,11 +1413,12 @@ export async function sendTeamAlertMail({ subject, headline, lead, linkUrl, link
       <h1 style="font-size:22px;font-weight:700;letter-spacing:-0.02em;margin:0 0 6px;color:#0a0a0a;">${escape(headline || '')}</h1>
       <p style="font-size:14px;color:#2a2a2a;margin:0;line-height:1.55;">${escape(lead || '')}</p>
     </td></tr>
+    ${extraHtml ? `<tr><td style="padding:8px 32px 8px;">${extraHtml}</td></tr>` : ''}
     ${linkUrl ? `<tr><td align="center" style="padding:16px 32px 24px;">
       <a href="${escape(linkUrl)}" style="display:inline-block;background:${brand.accent};color:${brand.accentInk};text-decoration:none;font-weight:700;font-size:14px;padding:12px 26px;border-radius:100px;">→ ${escape(linkLabel)}</a>
     </td></tr>` : ''}`;
   const html = brandedShell({ brand, contentHtml: content });
-  const text = `${headline}\n\n${lead}${linkUrl ? '\n\n' + linkLabel + ': ' + linkUrl : ''}`;
+  const text = `${headline}\n\n${lead}${extraText ? '\n\n' + extraText : ''}${linkUrl ? '\n\n' + linkLabel + ': ' + linkUrl : ''}`;
 
   const response = await fetch(RESEND_API, {
     method: 'POST',

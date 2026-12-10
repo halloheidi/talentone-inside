@@ -637,6 +637,54 @@ router.get('/:id/golive', async (req, res) => {
   }
 });
 
+/* Liegenbleiber-Pause: „Warten auf Kunde bis <Datum>" mit Pflichtgrund.
+   PUT { bis: 'YYYY-MM-DD', grund } · DELETE hebt die Pause auf. */
+router.put('/:id/liegen-pause', async (req, res) => {
+  const { bis, grund } = req.body || {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(bis || ''))) return res.status(400).json({ error: 'Datum (bis) fehlt.' });
+  if (!String(grund || '').trim()) return res.status(400).json({ error: 'Grund ist Pflicht.' });
+  const heute = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+  if (bis < heute) return res.status(400).json({ error: 'Datum liegt in der Vergangenheit.' });
+  const patch = { liegen_pause_bis: bis, liegen_pause_grund: String(grund).trim().slice(0, 500), liegen_pause_von: req.user?.email || null, liegen_pause_am: new Date().toISOString() };
+  const { data, error } = await supabase.from('talentone_jobs').update(patch).eq('id', req.params.id)
+    .select('id, liegen_pause_bis, liegen_pause_grund, liegen_pause_von, liegen_pause_am').maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Stelle nicht gefunden.' });
+  invalidateKanban();
+  res.json(data);
+});
+/* Stelle abbrechen: Projekt-Status 'abgebrochen' (Endstatus) mit Pflichtgrund.
+   Verschwindet damit aus dem Liegenbleiber-Wächter und aus „Vorbereitung".
+   Teilt die Stelle ihr Projekt mit anderen Stellen → 409 (erst Vertrag trennen). */
+router.post('/:id/abbrechen', async (req, res) => {
+  const grund = String(req.body?.grund || '').trim();
+  if (!grund) return res.status(400).json({ error: 'Grund ist Pflicht.' });
+  try {
+    const { data: job } = await supabase.from('talentone_jobs').select('id, projekt_id, stelle').eq('id', req.params.id).maybeSingle();
+    if (!job) return res.status(404).json({ error: 'Stelle nicht gefunden.' });
+    if (!job.projekt_id) return res.status(409).json({ error: 'Stelle hat kein Projekt.' });
+    const { data: andere = [] } = await supabase.from('talentone_jobs').select('id, stelle').eq('projekt_id', job.projekt_id).neq('id', job.id);
+    if (andere.length) return res.status(409).json({ error: `Vertrag ist mit ${andere.map(a => a.stelle).join(', ')} geteilt — erst unter „Vertrag & Status" trennen.` });
+    const { data, error } = await supabase.from('talentone_projekte')
+      .update({ status: 'abgebrochen', abbruch_grund: grund.slice(0, 1000), abgebrochen_am: new Date().toISOString(), abgebrochen_von: req.user?.email || null })
+      .eq('id', job.projekt_id).select('id, status, abbruch_grund, abgebrochen_am, abgebrochen_von').maybeSingle();
+    if (error) return res.status(500).json({ error: error.message });
+    invalidateKanban();
+    res.json(data);
+  } catch (e) {
+    console.error('[jobs/abbrechen]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.delete('/:id/liegen-pause', async (req, res) => {
+  const { error } = await supabase.from('talentone_jobs')
+    .update({ liegen_pause_bis: null, liegen_pause_grund: null, liegen_pause_von: null, liegen_pause_am: null }).eq('id', req.params.id);
+  if (error) return res.status(500).json({ error: error.message });
+  invalidateKanban();
+  res.json({ ok: true });
+});
+
 router.patch('/:id/golive', async (req, res) => {
   const { key, done } = req.body || {};
   if (!key || typeof key !== 'string') return res.status(400).json({ error: 'key ist Pflicht.' });

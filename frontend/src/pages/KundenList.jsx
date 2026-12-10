@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { LiegtBadge } from '../components/Liegenbleiber.jsx';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import Icon from '../components/Icon.jsx';
@@ -22,7 +23,7 @@ const LEITSTATUS = { vorbereitung: 'vorbereitung', live: 'live', pausiert: 'paus
 function gruppeVonStatus(s) {
   if (s === 'live') return 'live';
   if (['feedbackschleife', 'hold', 'pausiert'].includes(s)) return 'pausiert';
-  if (s === 'abgeschlossen') return 'abgeschlossen';
+  if (s === 'abgeschlossen' || s === 'abgebrochen') return 'abgeschlossen';
   return 'vorbereitung';
 }
 
@@ -94,6 +95,7 @@ function StelleChip({ kundeId, stelle, onUpdated }) {
              : <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>kein Status</span>}
       {stelle.laufzeit_kurz && <span style={{ fontSize: 11, color: 'var(--ink-3)', background: '#f3f4f6', padding: '1px 6px', borderRadius: 6 }}>{stelle.laufzeit_kurz}</span>}
       {hinweise.length > 0 && <span title={hinweise.join(' · ')} style={{ cursor: 'help' }}>⚠</span>}
+      <LiegtBadge liegt={stelle.liegt} />
     </div>
   );
 }
@@ -195,6 +197,7 @@ function StellenKanban({ stellen, onReload }) {
                         <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center', fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 100, background: meta.bg || '#e5e7eb', color: meta.color || '#374151' }}>{meta.emoji || '·'} {meta.label || s.status || '—'}</span>
                         {s.laufzeit_kurz && <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>{s.laufzeit_kurz}</span>}
                         {s.hinweise?.length > 0 && <span title={s.hinweise.join(' · ')} style={{ cursor: 'help' }}>⚠</span>}
+                        <LiegtBadge liegt={s.liegt} />
                       </div>
                     </div>
                   );

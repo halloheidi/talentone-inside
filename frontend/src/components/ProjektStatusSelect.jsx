@@ -18,7 +18,10 @@ export const STATUS_META = {
   pausiert:          { emoji: '⏸', label: 'Pausiert',            bg: '#fee2e2', color: '#991b1b' },
   hold:              { emoji: '🟨', label: 'Hold',                bg: '#fef3c7', color: '#92400e' },
   abgeschlossen:     { emoji: '🏁', label: 'Abgeschlossen',       bg: '#d1fae5', color: '#065f46' },
+  abgebrochen:       { emoji: '✖', label: 'Abgebrochen',         bg: '#f3f4f6', color: '#4b5563' },
 };
+// Nur mit Pflichtgrund über „Abgebrochen" (Liegt-zu-lange-Kachel) setzbar, nicht per Dropdown.
+const NICHT_WAEHLBAR = new Set(['abgebrochen']);
 export const STATUS_LABELS = Object.fromEntries(Object.entries(STATUS_META).map(([k, v]) => [k, v.label]));
 
 // Statuswechsel mit Konsequenzen → kurze Rückfrage. Harmlose Wechsel ohne.
@@ -70,7 +73,7 @@ export default function ProjektStatusSelect({ projekt, onUpdated, readOnly = fal
         <>
           <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 60 }} />
           <div style={{ position: 'absolute', top: '100%', left: 0, marginTop: 4, zIndex: 61, background: '#fff', border: '1px solid var(--line)', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.14)', padding: 4, minWidth: 190, maxHeight: 340, overflowY: 'auto' }}>
-            {Object.entries(STATUS_META).map(([k, v]) => (
+            {Object.entries(STATUS_META).filter(([k]) => !NICHT_WAEHLBAR.has(k)).map(([k, v]) => (
               <button key={k} type="button" onClick={() => change(k)}
                 style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 13, background: k === status ? '#eef3ff' : 'transparent', fontWeight: k === status ? 700 : 500 }}>
                 <span>{v.emoji}</span> {v.label}
