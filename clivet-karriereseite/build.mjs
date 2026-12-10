@@ -17,13 +17,66 @@ const ZIELE = {
   test: { jobId: '795fe78a-1cbb-4db1-ba8a-c37a3cc063d7', test: true, robots: 'noindex,nofollow', url: 'https://karriere.talent-one.de/clivet-test/' }, // Testbetrieb Wirth (TEST)
 };
 
-// Stellen wie im bisherigen onepage-Funnel (Wert = Antwort "Position", landet so in Sheet-Spalte A)
+// Stellen wie im bisherigen onepage-Funnel (Wert = Antwort "Position", landet so in Sheet-Spalte A).
+// Beschreibungen übernommen von clivet-karriereseite.onepage.me (Stand 10.12.2026); bei den DX-Stellen
+// stand dort in den Aufgaben versehentlich "Kaltwassersysteme" (Kopierfehler) → hier auf DX korrigiert.
+const A_VERTRIEB = sys => [
+  ['Neukundengewinnung & Marktausbau', `Du baust eigenständig neue Kundenbeziehungen im Bereich ${sys} auf – von der ersten Ansprache bis zum Projektstart.`],
+  ['Vertriebsprozess von A bis Z', 'Du betreust den kompletten Vertriebszyklus – vom Erstkontakt über die Planung bis zum Vertragsabschluss.'],
+  ['Technische Beratung & Lösungsfindung', 'Du unterstützt Projektpartner bei der Auswahl passender Systeme, bei Technikfragen und der wirtschaftlichen Optimierung.'],
+  ['Bestandskundenpflege & Cross-Selling', 'Du betreust bestehende Kunden aktiv und förderst gezielt den Verkauf weiterer Produktbereiche.'],
+  ['Repräsentation & Branchennetzwerk', 'Du vertrittst Clivet bei Branchentreffen und Fachveranstaltungen – und baust dir ein starkes Netzwerk auf.'],
+];
+const P_ASM_APPLIED = [
+  ['Vertriebserfahrung in der Kälte- und Klimatechnik', 'insbesondere mit Kaltwassersystemen (Planung, Beratung, Verkauf)'],
+  ['Technische Qualifikation', 'abgeschlossene Berufsausbildung mit technischer Ausrichtung'],
+  ['Kundenfokus & Kommunikation', 'hohe Kundenorientierung, Beratungskompetenz und Verhandlungssicherheit'],
+  ['Strukturierte, selbstständige Arbeitsweise', 'mit Eigenverantwortung und Engagement im Außendienst'],
+  ['Reisebereitschaft & Netzwerkmentalität', 'regelmäßige Termine bei Kunden, Partnern und Branchentreffen'],
+];
 const STELLEN = [
-  { titel: 'Area Sales Manager Applied', ort: 'Süd-West', bereich: 'Vertrieb Außendienst', system: 'applied', wert: 'Area Sales Manager Applied - Süd-West' },
-  { titel: 'Area Sales Manager Applied', ort: 'Berlin', bereich: 'Vertrieb Außendienst', system: 'applied', wert: 'Area Sales Manager Applied - Berlin' },
-  { titel: 'Area Sales Manager DX', ort: 'Deutschland Mitte / Süd', bereich: 'Vertrieb Außendienst', system: 'dx', wert: 'Area Sales Manager DX - Deutschland Mitte / Süd' },
-  { titel: 'Pre Sales DX', ort: 'Norderstedt, Nordhorn oder Heusenstamm', bereich: 'Technischer Vertrieb', system: 'dx', wert: 'Pre Sales DX - Norderstedt, Nordhorn oder Heusenstamm' },
-  { titel: 'After Sales Support Applied', ort: 'Norderstedt', bereich: 'Service & Support', system: 'applied', wert: 'After Sales Support Applied - Norderstedt' },
+  { titel: 'Area Sales Manager Applied', ort: 'Süd-West', bereich: 'Vertrieb Außendienst', system: 'applied', wert: 'Area Sales Manager Applied - Süd-West', slug: 'area-sales-manager-applied-sued-west',
+    intro: 'Für den Bereich Applied – Kaltwassersysteme für Gewerbe und Industrie – suchen wir in der Region Süd-West einen Vertriebsmitarbeiter im Außendienst (m/w/d).',
+    aufgaben: A_VERTRIEB('Kaltwassersysteme'), profil: P_ASM_APPLIED },
+  { titel: 'Area Sales Manager Applied', ort: 'Berlin', bereich: 'Vertrieb Außendienst', system: 'applied', wert: 'Area Sales Manager Applied - Berlin', slug: 'area-sales-manager-applied-berlin',
+    intro: 'Für den Bereich Applied – Kaltwassersysteme für Gewerbe und Industrie – suchen wir im Raum Berlin einen Vertriebsmitarbeiter im Außendienst (m/w/d).',
+    aufgaben: A_VERTRIEB('Kaltwassersysteme'), profil: P_ASM_APPLIED },
+  { titel: 'Area Sales Manager DX', ort: 'Deutschland Mitte / Süd', bereich: 'Vertrieb Außendienst', system: 'dx', wert: 'Area Sales Manager DX - Deutschland Mitte / Süd', slug: 'area-sales-manager-dx',
+    intro: 'Für den Bereich Sales DX – Direktverdampfungssysteme (Split-Geräte und VRF-Systeme) im Wohnungsbau, Gewerbe und Industrie – suchen wir in Deutschland Mitte / Süd zum nächstmöglichen Termin einen Vertriebsmitarbeiter im Außendienst (m/w/d).',
+    aufgaben: A_VERTRIEB('DX-Systeme (Split und VRF)'),
+    profil: [
+      ['Vertriebserfahrung', 'im Vertrieb von DX-Direktverdampfungssystemen (Split- und VRF-Systeme)'],
+      ['Technische Qualifikation', 'abgeschlossene Berufsausbildung mit technischer Ausrichtung'],
+      ['Kundenfokus & Kommunikation', 'hohe Kundenorientierung, Beratungskompetenz und Verhandlungssicherheit'],
+      ['Strukturierte, selbstständige Arbeitsweise', 'mit Eigenverantwortung und Engagement im Außendienst'],
+      ['Reisebereitschaft & Netzwerkmentalität', 'regelmäßige Termine bei Kunden, Partnern und Branchentreffen'],
+    ] },
+  { titel: 'Pre Sales DX', ort: 'Norderstedt, Nordhorn oder Heusenstamm', bereich: 'Technischer Vertrieb', system: 'dx', wert: 'Pre Sales DX - Norderstedt, Nordhorn oder Heusenstamm', slug: 'pre-sales-dx',
+    intro: 'Für den Bereich DX – Direktverdampfungssysteme (Split-Geräte und VRF-Systeme) – suchen wir an einem unserer Standorte Norderstedt, Nordhorn oder Heusenstamm Verstärkung im Pre Sales (m/w/d).',
+    aufgaben: A_VERTRIEB('DX-Systeme (Split und VRF)'),
+    profil: [
+      ['Vertriebserfahrung', 'nachgewiesene Praxis im Vertrieb von DX-Direktverdampfungssystemen (Split- und VRF-Systeme)'],
+      ['Technische Qualifikation', 'abgeschlossene Berufsausbildung mit technischer Ausrichtung'],
+      ['Branchenkenntnisse', 'fachliches Know-how und Grundkenntnisse der branchenspezifischen technischen Normen'],
+      ['Kundenfokus & Kommunikation', 'hohe Kundenorientierung, Engagement und kommunikative Fähigkeiten'],
+      ['Arbeitsweise', 'selbstständig, strukturiert und mit Reisebereitschaft'],
+    ] },
+  { titel: 'After Sales Support Applied', ort: 'Norderstedt', bereich: 'Service & Support', system: 'applied', wert: 'After Sales Support Applied - Norderstedt', slug: 'after-sales-support-applied',
+    intro: 'Für unseren technischen Service im Bereich Applied – Kaltwassersysteme – suchen wir in Norderstedt Verstärkung im After Sales Support (m/w/d).',
+    aufgaben: [
+      ['Technischer Service & Kundenbetreuung', 'Du analysierst und behebst Probleme telefonisch oder vor Ort, erstellst Ersatzteil-, Wartungs- und Serviceangebote und führst Inbetriebnahmen direkt beim Kunden durch.'],
+      ['Ersatzteilmanagement & technische Beratung', 'Du bestellst notwendige Ersatzteile, dokumentierst alle relevanten Vorgänge und gibst kompetente Auskünfte zu Funktion und Technik unserer Produkte.'],
+      ['Servicekoordination & Kundenberatung', 'Du koordinierst und entwickelst Schulungen weiter, betreust Servicepartner, erstellst Servicedokumente und klärst technische sowie kaufmännische Anfragen telefonisch mit Kunden.'],
+      ['Technische Klärung & Außendienst-Support', 'Du klärst technische Details mit Werken und Lieferanten, unterstützt Inbetriebnahmen telefonisch und vor Ort und begleitest den Außendienst.'],
+      ['Technischer Support & Schulungen', 'Du erarbeitest technische Unterlagen, klärst Fehlermeldungen und Anlagenprobleme mit dem Werk in Italien und führst technische Schulungen für Kunden im Schulungszentrum oder vor Ort durch.'],
+    ],
+    profil: [
+      ['Technische Qualifikation', 'z. B. Kälteanlagenbauermeister, staatlich geprüfter Techniker oder technisches Studium'],
+      ['Erfahrung im Service und in der Klimatechnik', 'nachgewiesene Praxis im technischen Kundendienst und in der Heizungs-/Kältetechnik'],
+      ['Kundenorientierung', 'Erfahrung im Umgang mit Kunden und serviceorientiertes Arbeiten'],
+      ['Fachliches Know-how', 'Produkt- und Marktkenntnisse, Grundverständnis technischer Normen und gute EDV-Kenntnisse'],
+      ['Englischkenntnisse', 'für die Kommunikation mit internationalen Partnern'],
+    ] },
 ];
 const FRAGEN = [
   { id: 'position', label: 'Position', frage: 'Für welche Stelle interessierst du dich?', unter: 'Wähle die Stelle, die am besten zu dir passt.',

@@ -118,6 +118,22 @@ export function extractAnhaenge(body) {
 }
 
 /**
+ * Liegt die Original-URL schon in UNSEREM privaten Bucket (Karriereseiten-Upload,
+ * Signed URL …/object/sign/talentone-bewerber-anhaenge/<pfad>?token=…), gibt das den
+ * Pfad zurück. Damit bleibt die Datei dauerhaft erreichbar, auch wenn das Kopieren
+ * scheitert und die Signed URL nach 7 Tagen abläuft.
+ */
+export function eigenerBucketPfad(url) {
+  try {
+    const u = new URL(String(url));
+    const m = u.pathname.match(new RegExp(`/storage/v1/object/(?:sign|public|authenticated)/${ANHAENGE_BUCKET}/(.+)$`));
+    if (!m) return null;
+    const pfad = decodeURIComponent(m[1]);
+    return pfad.includes('..') ? null : pfad;
+  } catch { return null; }
+}
+
+/**
  * Spiegelt die Original-URLs in den privaten Bucket. Non-fatal je Datei —
  * schlägt der Download fehl, bleibt storage_path null (nur Original-Link).
  * Gibt { anhaenge (aktualisiert), gespiegelt, tot } zurück.
@@ -143,7 +159,9 @@ export async function spiegeleAnhaenge(bewerbungId, anhaenge) {
       out.push({ ...a, storage_path: path });
       gespiegelt++;
     } catch (e) {
-      console.warn(`[anhaenge] Spiegeln fehlgeschlagen (${a.url_original}): ${e.message}`);
+      console.warn(`[anhaenge] Spiegeln fehlgeschlagen (${String(a.url_original).split('?')[0]}): ${e.message}`);
+      const eigen = eigenerBucketPfad(a.url_original);
+      if (eigen) { out.push({ ...a, storage_path: eigen }); gespiegelt++; continue; } // Datei liegt schon bei uns
       out.push({ ...a, storage_path: null });
       tot++;
     }
@@ -267,7 +285,16 @@ export async function resolveAnhangDownload({ bewerbungId, anhang, index, expire
     return { dead: true };
   }
 
-  // 2) Keine Spiegelung, aber Original-URL → on demand spiegeln + nachtragen.
+  // 2) Original liegt schon in unserem Bucket (Karriereseiten-Upload) → direkt signieren + nachtragen.
+  const eigen = anhang.url_original ? eigenerBucketPfad(anhang.url_original) : null;
+  if (eigen) {
+    try {
+      const url = await createSignedUrl({ bucket: ANHAENGE_BUCKET, path: eigen, expiresIn });
+      if (url) return { url, dateiname, backfilledPath: eigen };
+    } catch (e) { console.warn(`[anhaenge] sign fehlgeschlagen (${eigen}): ${e.message}`); }
+  }
+
+  // 3) Keine Spiegelung, aber Original-URL → on demand spiegeln + nachtragen.
   if (anhang.url_original) {
     try { await ensureBucket(ANHAENGE_BUCKET, { isPublic: false }); } catch {}
     const path = `${bewerbungId}/${safeStorageName(anhang.dateiname, anhang.url_original, index + 1)}`;

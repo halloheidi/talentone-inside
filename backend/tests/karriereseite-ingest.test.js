@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extractContact, evaluateKoKriterium, uploadSignaturPasst } from '../routes/webhooks.js';
-import { extractAnhaenge } from '../anhaenge.js';
+import { extractAnhaenge, eigenerBucketPfad } from '../anhaenge.js';
 
 const signed = 'https://x.supabase.co/storage/v1/object/sign/talentone-bewerber-anhaenge/eingang/job/1-cv.pdf?token=abc';
 
@@ -53,4 +53,12 @@ test('Datei-Signatur muss zur Endung passen', () => {
   assert.equal(uploadSignaturPasst('png', pad(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))), true);
   assert.equal(uploadSignaturPasst('exe', pad(Buffer.from('MZ'))), false);
   assert.equal(uploadSignaturPasst('pdf', Buffer.from('%PDF')), false); // zu kurz
+});
+
+test('Upload-Link aus eigenem Bucket → dauerhafter Pfad (Ersatz, falls Kopieren scheitert)', () => {
+  assert.equal(eigenerBucketPfad(signed), 'eingang/job/1-cv.pdf');
+  assert.equal(eigenerBucketPfad('https://x.supabase.co/storage/v1/object/sign/anderer-bucket/a.pdf?token=t'), null);
+  assert.equal(eigenerBucketPfad('https://onepage.example/files/cv.pdf'), null);
+  assert.equal(eigenerBucketPfad('https://x.supabase.co/storage/v1/object/sign/talentone-bewerber-anhaenge/%2E%2E/geheim.pdf?token=t'), null);
+  assert.equal(eigenerBucketPfad('kein link'), null);
 });
