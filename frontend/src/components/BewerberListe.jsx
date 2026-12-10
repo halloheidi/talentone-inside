@@ -154,6 +154,18 @@ const FEEDBACK_COLOR = { interessant: '#1e40af', vorstellungsgespraech: '#5b21b6
 // Normalisiert auf die Filter-/Dropdown-Werte (abgesagt→absage, leer→neu).
 // 'absage_nach_vg' bleibt ein EIGENER Wert (nicht auf 'absage' zusammenziehen).
 export function feedbackStatusOf(b) { const s = b?.feedback?.status || 'neu'; return s === 'abgesagt' ? 'absage' : s; }
+// „Abgelehnt" = Kundenfeedback Ungeeignet, Absage oder Absage nach Vorstellung.
+const ABGELEHNT_FB = new Set(['ungeeignet', 'absage', 'absage_nach_vg']);
+export function istAbgelehnt(b) { return ABGELEHNT_FB.has(feedbackStatusOf(b)); }
+// Zweite Chip-Reihe „Mein Feedback" (Kundenfeedback, Absage-Arten zusammengefasst).
+const FEEDBACK_CHIPS = [
+  { key: 'neu', label: 'Neu' },
+  { key: 'interessant', label: 'Interessant' },
+  { key: 'vorstellungsgespraech', label: 'Vorstellungsgespräch' },
+  { key: 'eingestellt', label: 'Eingestellt' },
+  { key: 'abgelehnt', label: 'Abgelehnt' },
+];
+function feedbackChipOf(b) { return istAbgelehnt(b) ? 'abgelehnt' : feedbackStatusOf(b); }
 // Abgeleiteter Bearbeitungsstatus (NICHT bewerber_notizen.status). Erster Treffer gilt.
 export const BEARBEITUNG = [
   { key: 'neu', label: 'Neu', color: '#6b7280' },
@@ -579,11 +591,20 @@ function FilterBar({ cols, bewerbungen, filters, setFilters, primary }) {
 /* ══════════════════════ Liste ══════════════════════ */
 export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde', ampelFilter, onAmpelFilter, akteBewId, onAkte, onPatch, onFeedback, onKommentar, onSpalte, onVorqual, onStandardVorqual, onAnruf, onGesellenwerk, onGesellenwerkOptin, gwMailReady = false, onReload, onSpaltenSpeichern, nutzerId, kundenSpalten, onKundenStandard }) {
   const [filter, setFilter] = useState('alle');
+  const [fbFilter, setFbFilter] = useState('alle');
+  // Abgelehnte (Ungeeignet/Absage/Absage nach VG): im Portal standardmäßig aus,
+  // intern standardmäßig an (Gesellenwerk-Vormerkungen sollen sichtbar bleiben).
+  const [zeigeAbgelehnte, setZeigeAbgelehnte] = useState(modus === 'intern');
   const [spaltenPanel, setSpaltenPanel] = useState(false);
   const [gwDialogBewId, setGwDialogBewId] = useState(null);
   const [akteFocus, setAkteFocus] = useState(null);  // 'anhaenge' → Akte beim Öffnen zu den Unterlagen scrollen
   // Filter-Chips nach abgeleitetem Bearbeitungsstatus (gleiche Ableitung wie die Spalte).
+  // Beide Chip-Reihen sind kombinierbar (UND). Der Chip „Abgelehnt" zeigt Abgelehnte
+  // auch dann, wenn der Schalter aus ist — sonst wäre die Auswahl immer leer.
+  const abgelehntSichtbar = zeigeAbgelehnte || fbFilter === 'abgelehnt';
   let gefiltert = filter === 'alle' ? bewerbungen : bewerbungen.filter(b => bearbeitungStatus(b).key === filter);
+  if (fbFilter !== 'alle') gefiltert = gefiltert.filter(b => feedbackChipOf(b) === fbFilter);
+  if (!abgelehntSichtbar) gefiltert = gefiltert.filter(b => !istAbgelehnt(b));
   if (ampelFilter) gefiltert = gefiltert.filter(b => ampelOf(b.notiz) === ampelFilter);
   const akte = bewerbungen.find(b => b.id === akteBewId) || null;
   const kriterienDa = hatKriterien(job.kriterien_struktur);
@@ -598,6 +619,12 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
   for (const g of personenGruppen(bewerbungen)) for (const r of g) gruppeVon.set(r.id, g);
   const dubletten = b => gruppeVon.get(b.id) || [b];
   const personenGesamt = new Set([...gruppeVon.values()]).size || bewerbungen.length;
+  // Zähler oben ohne Abgelehnte: eine Person zählt als abgelehnt, wenn ALLE ihre
+  // Eingänge abgelehnt sind (sonst ist sie noch offen).
+  const offeneEingaenge = bewerbungen.filter(b => !istAbgelehnt(b));
+  const abgelehntEingaenge = bewerbungen.length - offeneEingaenge.length;
+  const personenOffen = new Set(offeneEingaenge.map(b => gruppeVon.get(b.id) || b)).size;
+  const personenAbgelehnt = Math.max(0, personenGesamt - personenOffen);
 
   // Volle Arbeitsliste: Funnel-Antworten (alle Fragen) + kundensichtbare Custom-Spalten + E-Mail/Telefon.
   const frageSpalten = [];
@@ -819,7 +846,7 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
   const sichtbar = gefiltert.filter(passesColFilters);
   const sortCol = sort ? colById[sort.key] : null;
   const sortiert = sortCol ? [...sichtbar].sort(makeComparator(sortCol, sort.dir)) : sichtbar;
-  const aktiveFilter = filter !== 'alle' || !!ampelFilter || Object.keys(colFilters).length > 0;
+  const aktiveFilter = filter !== 'alle' || fbFilter !== 'alle' || !!ampelFilter || Object.keys(colFilters).length > 0;
 
   // Gruppen-Kopfzeile (dezente Überschrift „Vorqualifizierung") über den Vorqual-Spalten.
   const hasGroup = sichtbareSpalten.some(c => c.group);
@@ -845,7 +872,10 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
         .bl-scroll::-webkit-scrollbar-corner{background:#f1f1ee}
         @supports not selector(::-webkit-scrollbar){.bl-scroll{scrollbar-width:auto;scrollbar-color:#bdbbb5 #f1f1ee}}`}</style>
       <h2 style={{ margin: '0 0 12px', fontSize: 18, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <span>👥 {intern ? 'Bewerbungen' : `${t(kunde, 'Deine', 'Ihre')} Bewerbungen`} ({personenGesamt}{personenGesamt !== bewerbungen.length && <span style={{ fontSize: 13, fontWeight: 400, color: '#9a9994' }}> · {bewerbungen.length} Eingänge</span>})</span>
+        <span>👥 {intern ? 'Bewerbungen' : `${t(kunde, 'Deine', 'Ihre')} Bewerbungen`} ({personenOffen}{personenOffen !== offeneEingaenge.length && <span style={{ fontSize: 13, fontWeight: 400, color: '#9a9994' }}> · {offeneEingaenge.length} Eingänge</span>})</span>
+        {personenAbgelehnt > 0 && (
+          <span title="Bewerber mit Feedback Ungeeignet, Absage oder Absage nach Vorstellung" style={{ fontSize: 13, fontWeight: 400, color: '#9a9994' }}>+{personenAbgelehnt} abgelehnt</span>
+        )}
         {kundenModus && (
           <span title={`Spalten so, wie ${kundenSpalten.firmenname || 'der Kunde'} sie im Portal sieht (schreibgeschützt). Interne Arbeits-Spalten sind ausgeblendet.`}
             style={{ fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 100, background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', letterSpacing: 0.2 }}>
@@ -867,6 +897,30 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
         {ampelFilter && (
           <button onClick={() => onAmpelFilter?.(null)} style={{ fontSize: 12, padding: '4px 11px', borderRadius: 100, cursor: 'pointer', border: '1px solid #ececea', background: '#fafaf8' }}>
             Ampel: {AMPELN.find(a => a.key === ampelFilter)?.label} ×
+          </button>
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
+        <span style={{ fontSize: 11, fontWeight: 700, color: '#9a9994', textTransform: 'uppercase', letterSpacing: 0.3, marginRight: 2 }}>{intern ? 'Kundenfeedback' : 'Mein Feedback'}</span>
+        {['alle', ...FEEDBACK_CHIPS.map(o => o.key)].map(f => {
+          const aktiv = fbFilter === f;
+          const anz = f === 'alle' ? null : bewerbungen.filter(b => feedbackChipOf(b) === f).length;
+          return (
+            <button key={f} onClick={() => setFbFilter(f)} style={{
+              fontSize: 12, padding: '4px 11px', borderRadius: 100, cursor: 'pointer',
+              border: aktiv ? `1.5px solid ${primary}` : '1px solid #ececea',
+              background: aktiv ? primary : '#fff', color: aktiv ? '#fff' : '#0a0a0a', fontWeight: aktiv ? 700 : 500,
+            }}>{f === 'alle' ? 'Alle' : FEEDBACK_CHIPS.find(o => o.key === f).label}{anz != null && <span style={{ opacity: 0.7, fontWeight: 400 }}> {anz}</span>}</button>
+          );
+        })}
+        {abgelehntEingaenge > 0 && (
+          <button type="button" role="switch" aria-checked={zeigeAbgelehnte} onClick={() => setZeigeAbgelehnte(v => !v)}
+            title={zeigeAbgelehnte ? 'Abgelehnte ausblenden' : 'Abgelehnte grau hinterlegt einblenden'}
+            style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '4px 11px', borderRadius: 100, border: '1px solid #ececea', background: zeigeAbgelehnte ? '#f3f3f1' : '#fff', color: '#0a0a0a', cursor: 'pointer', fontWeight: 600, whiteSpace: 'nowrap' }}>
+            <span aria-hidden="true" style={{ position: 'relative', width: 24, height: 14, borderRadius: 100, background: zeigeAbgelehnte ? '#6b7280' : '#cfcdc7', transition: 'background .15s' }}>
+              <span style={{ position: 'absolute', top: 2, left: zeigeAbgelehnte ? 12 : 2, width: 10, height: 10, borderRadius: '50%', background: '#fff', transition: 'left .15s' }} />
+            </span>
+            Abgelehnte anzeigen ({abgelehntEingaenge})
           </button>
         )}
       </div>
@@ -926,19 +980,19 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
               </tr>
             </thead>
             <tbody>
-              {sortiert.map(b => (
-                <tr key={b.id} style={{ opacity: b.ko_kriterium ? 0.6 : 1 }}>
-                  <td style={{ ...tdName, cursor: 'pointer', ...(scrollLage.links ? schattenName : {}) }} onClick={() => onAkte?.(b.id)} title="Akte öffnen">{nameInner(b)}</td>
+              {sortiert.map(b => { const grau = istAbgelehnt(b) ? { background: '#f1f1ef', color: '#6b6a66' } : null; return (
+                <tr key={b.id} style={{ opacity: b.ko_kriterium ? 0.6 : 1 }} title={grau ? 'Abgelehnt' : undefined}>
+                  <td style={{ ...tdName, cursor: 'pointer', ...grau, ...(scrollLage.links ? schattenName : {}) }} onClick={() => onAkte?.(b.id)} title="Akte öffnen">{nameInner(b)}</td>
                   {sichtbareSpalten.map(col => {
                     const ts = typeof col.tdStyle === 'function' ? col.tdStyle(b) : (col.tdStyle || null);
                     return (
-                      <td key={col.id} className={col.cls || undefined} style={{ ...tdBase, ...ts }} onClick={col.stop ? stop : undefined}>
+                      <td key={col.id} className={col.cls || undefined} style={{ ...tdBase, ...grau, ...ts }} onClick={col.stop ? stop : undefined}>
                         {col.cell(b)}
                       </td>
                     );
                   })}
                 </tr>
-              ))}
+              ); })}
             </tbody>
           </table>
         </div>
