@@ -7,6 +7,7 @@ import express, { Router } from 'express';
 import { supabase } from '../supabase.js';
 import { extractStelle } from '../sheets-mapping.js';
 import { extractAnhaenge, spiegeleAnhaenge } from '../anhaenge.js';
+import { bewerbungsEmpfaenger, parseEmpfaenger, ladeVollstaendigenJob } from '../bewerbungs-empfaenger.js';
 
 const router = Router();
 
@@ -518,6 +519,9 @@ async function insertBewerbungUndBenachrichtige({ contact, job, funnel, zuordnun
         await supabase.from('talentone_bewerbungen').update({ anhaenge: gespiegelteAnhaenge }).eq('id', bew.id);
         console.log(`[anhaenge] Bewerbung ${bew.id}: ${nOk} gespiegelt, ${tot} tot`);
       }
+      // Stelle vollständig laden: Multi-Stellen-/Fallback-Pfade liefern nur
+      // wenige Spalten (ohne bewerbung_email) — sonst ginge die Mail nur an kunden.email.
+      job = await ladeVollstaendigenJob(job);
       const kunde = job?.kunde_id
         ? (await supabase.from('talentone_kunden').select('*').eq('id', job.kunde_id).maybeSingle()).data
         : null;
@@ -534,7 +538,7 @@ async function insertBewerbungUndBenachrichtige({ contact, job, funnel, zuordnun
       // auch bei unklarer Zuordnung (mit dem vorläufig zugeordneten Job). Die
       // interne Warn-Mail ist ein ZUSATZ, kein Ersatz, sonst verschluckt eine
       // unklare Zuordnung die reguläre Bewerbungs-Mail an den Kunden.
-      if (kunde?.email) {
+      if (kunde && bewerbungsEmpfaenger(job, kunde).length) {
         const { sendBewerbungsMail } = await import('../exports.js');
         // anhaenge: gespiegelte Form mitgeben — sendBewerbungsMail baut daraus
         // stabile Portal-Token-Download-Links (keine rohe Signed URL in der Mail).
@@ -590,6 +594,7 @@ async function createAnfrageUndBenachrichtige({ job, body }) {
   // + Kunden-Haupt-Mail als Fallback, plus INTERNAL_BCC. Blockt niemals die Response.
   (async () => {
     try {
+      job = await ladeVollstaendigenJob(job); // reduzierte Stellen-Objekte nachladen (bewerbung_email)
       const { data: kunde } = await supabase
         .from('talentone_kunden').select('*').eq('id', job.kunde_id).maybeSingle();
       if (!kunde) return;
@@ -603,11 +608,7 @@ async function createAnfrageUndBenachrichtige({ job, body }) {
 
       // Am Job hinterlegte Benachrichtigungsadresse(n) — analog zur Bewerbungs-Mail
       // (bewerbung_email, mit ; oder , trennbar). Gilt auch für Anfragen dieses Jobs.
-      for (const addr of String(job.bewerbung_email || '').split(/[;,]/)
-        .map(s => s.trim().toLowerCase())
-        .filter(s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s))) {
-        emails.add(addr);
-      }
+      for (const addr of parseEmpfaenger(job.bewerbung_email)) emails.add(addr.toLowerCase());
 
       // Kunden-Haupt-Mail nur als Fallback wenn sonst niemand benachrichtigt wird
       // (keine Portal-Accounts, keine Job-Adresse) — verhindert doppelte Zustellung.

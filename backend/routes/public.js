@@ -525,7 +525,8 @@ router.post('/funnel/:id/bewerbung', async (req, res) => {
     try {
       const { data: job } = await supabase.from('talentone_jobs').select('*').eq('id', funnel.job_id).maybeSingle();
       const { data: kunde } = job ? await supabase.from('talentone_kunden').select('*').eq('id', job.kunde_id).maybeSingle() : { data: null };
-      if (!kunde?.email) return;
+      const { bewerbungsEmpfaenger } = await import('../bewerbungs-empfaenger.js');
+      if (!kunde || !bewerbungsEmpfaenger(job, kunde).length) return;
       const { sendBewerbungsMail } = await import('../exports.js');
       await sendBewerbungsMail({
         kunde, job,

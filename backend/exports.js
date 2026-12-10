@@ -23,6 +23,7 @@ import { getBranding, getMailFrom, getMailReplyTo, getPublicBaseUrl } from './br
 import { getInternalBcc, MAIL_BRAND_LOGOS, MAIL_BRAND_ABSENDER, mitAbsendername } from './mail.js';
 import { anrede, t, anredePromptHinweis, stripLeadingGreeting } from './anrede.js';
 import { renderEmail } from './email-templates.js';
+import { bewerbungsEmpfaenger, parseEmpfaenger, ladeVollstaendigenJob } from './bewerbungs-empfaenger.js';
 
 // Früher Jessica (Vorqualifizierung) — Adresse existiert nicht mehr, daher kein Extra-BCC.
 const VORQUAL_BCC = null;
@@ -252,11 +253,11 @@ export async function sendBewerbungsMail({ kunde, job, bewerbung, sheetUrl, eing
       eingegangenLabel = new Date(eingegangenAm).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
     } catch { eingegangenLabel = null; }
   }
-  const recipientRaw = (job?.bewerbung_email?.trim() || kunde?.email?.trim() || '');
-  const recipients = recipientRaw
-    .split(/[;,]/)
-    .map(s => s.trim())
-    .filter(s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s));
+  // Reduzierte Stellen-Objekte (z. B. Multi-Stellen-Pfad ?kunde_id) nachladen,
+  // damit bewerbung_email, bewerbungen_token usw. sicher vorhanden sind.
+  job = await ladeVollstaendigenJob(job);
+  const recipients = bewerbungsEmpfaenger(job, kunde);
+  console.log(`[bewerbungs-mail] job=${job?.id || '-'} Empfänger: ${recipients.join(', ') || '—'} (Quelle: ${parseEmpfaenger(job?.bewerbung_email).length ? 'Stelle' : 'Kunde'})`);
   if (recipients.length === 0) {
     console.warn('[bewerbungs-mail] Kein gültiger Empfänger — überspringe.');
     return null;
@@ -460,10 +461,7 @@ export async function sendeBewerbungsMailAnKunden(bewerbungId, { eingegangenAm }
     : (funnel?.extern_sheet_url || null);
 
   // Empfänger vorab ermitteln (fürs Log/Return) — gleiche Regel wie in sendBewerbungsMail.
-  const recipientRaw = (job?.bewerbung_email?.trim() || kunde?.email?.trim() || '');
-  const recipients = recipientRaw
-    .split(/[;,]/).map(s => s.trim())
-    .filter(s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s));
+  const recipients = bewerbungsEmpfaenger(job, kunde);
 
   const eingegangen = eingegangenAm ?? bew.created_at ?? null;
   // Anhänge baut sendBewerbungsMail selbst aus bewerbung.anhaenge als stabile
