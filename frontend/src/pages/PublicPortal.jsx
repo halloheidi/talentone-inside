@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useInsidePublicRedirect } from '../lib/insideRedirect.js';
 import Lightbox from '../components/Lightbox.jsx';
@@ -134,11 +134,14 @@ export default function PublicPortal() {
       .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
     setActiveJobId(latest?.job_id || portalJobs[0].id);
   }, [data, activeJobId]); // eslint-disable-line
-  // ?bewerbung=<id>: zur richtigen Stelle springen + Akte markieren.
+  // ?bewerbung=<id> (Link aus der Bewerbungs-Mail): einmal pro Parameter-Wert zur
+  // Stelle springen und die Akte öffnen. NICHT bei jedem Neuladen — sonst springt
+  // die offene Akte nach jedem Speichern zurück auf die Bewerbung aus dem Link.
+  const bewParamApplied = useRef(null);
   useEffect(() => {
-    if (!data || !bewerbungParam) return;
+    if (!data || !bewerbungParam || bewParamApplied.current === bewerbungParam) return;
     const b = (data.bewerbungen || []).find(x => x.id === bewerbungParam);
-    if (b) { setActiveJobId(b.job_id); setAkteBewId(b.id); }
+    if (b) { bewParamApplied.current = bewerbungParam; setActiveJobId(b.job_id); setAkteBewId(b.id); }
   }, [data, bewerbungParam]);
 
   // Inside-Nutzer: während Session-Prüfung/Weiterleitung keine Kundendaten zeigen.

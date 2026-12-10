@@ -606,7 +606,12 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
   if (fbFilter !== 'alle') gefiltert = gefiltert.filter(b => feedbackChipOf(b) === fbFilter);
   if (!abgelehntSichtbar) gefiltert = gefiltert.filter(b => !istAbgelehnt(b));
   if (ampelFilter) gefiltert = gefiltert.filter(b => ampelOf(b.notiz) === ampelFilter);
-  const akte = bewerbungen.find(b => b.id === akteBewId) || null;
+  // Akte hängt an der ID, nie an der Position. Fehlt die Bewerbung kurzzeitig in den
+  // Daten (z. B. während eines Neuladens), bleibt der zuletzt bekannte Stand offen.
+  const akteLetzte = useRef(null);
+  const akteAktuell = akteBewId ? (bewerbungen.find(b => b.id === akteBewId) || null) : null;
+  if (akteAktuell) akteLetzte.current = akteAktuell;
+  const akte = akteAktuell || (akteBewId && akteLetzte.current?.id === akteBewId ? akteLetzte.current : null);
   const kriterienDa = hatKriterien(job.kriterien_struktur);
   const intern = modus === 'intern';
   const vorqualFelder = Array.isArray(job.vorqualifizierung_felder) ? job.vorqualifizierung_felder.filter(f => f && f.name) : [];
@@ -1008,6 +1013,9 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
           onFuerKunden={intern && kundenSpalten && onKundenStandard ? onKundenStandard : undefined} />
       )}
       {akte && <BewerberAkte bewerbung={akte} job={job} kunde={kunde} primary={primary} modus={modus}
+        ausgeblendet={!sortiert.some(x => x.id === akte.id)}
+        ausgeblendetGrund={istAbgelehnt(akte) && !abgelehntSichtbar ? 'abgelehnt' : 'filter'}
+        onEinblenden={istAbgelehnt(akte) && !abgelehntSichtbar ? () => setZeigeAbgelehnte(true) : undefined}
         fruehere={dubletten(akte).filter(x => x.id !== akte.id)}
         focus={akteFocus} onFocusHandled={() => setAkteFocus(null)}
         onClose={() => { onAkte?.(null); setAkteFocus(null); }}
@@ -1028,7 +1036,7 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
 }
 
 /* ══════════════════════ Kandidatenakte (rechts einfahrender Drawer) ══════════════════════ */
-export function BewerberAkte({ bewerbung: b, job, kunde, primary, modus = 'kunde', fruehere = [], focus = null, onFocusHandled, onClose, onPatch, onFeedback, onKommentar, onGesellenwerk, onGesellenwerkOptin, gwMailReady = false, onReload }) {
+export function BewerberAkte({ bewerbung: b, job, kunde, primary, modus = 'kunde', fruehere = [], ausgeblendet = false, ausgeblendetGrund = 'filter', onEinblenden, focus = null, onFocusHandled, onClose, onPatch, onFeedback, onKommentar, onGesellenwerk, onGesellenwerkOptin, gwMailReady = false, onReload }) {
   const anhaengeRef = useRef(null);
   // Beim Öffnen via „Unterlagen"-Spalte zu den Anhängen scrollen.
   useEffect(() => {
@@ -1111,6 +1119,14 @@ export function BewerberAkte({ bewerbung: b, job, kunde, primary, modus = 'kunde
           </div>
           <button onClick={onClose} style={{ background: 'transparent', border: '1px solid #ececea', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontSize: 20, lineHeight: 1 }}>×</button>
         </div>
+        {ausgeblendet && (
+          <div role="status" style={{ margin: '12px 20px 0', padding: '9px 12px', borderRadius: 8, background: '#f3f3f1', border: '1px solid #e2e1dc', fontSize: 12, color: '#5a5955', display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+            <span>{ausgeblendetGrund === 'abgelehnt'
+              ? 'Diese Bewerbung ist abgelehnt und deshalb in der Liste ausgeblendet. Die Akte bleibt offen.'
+              : 'Diese Bewerbung ist durch die aktuellen Filter in der Liste ausgeblendet. Die Akte bleibt offen.'}</span>
+            {onEinblenden && <button type="button" onClick={onEinblenden} style={{ flexShrink: 0, fontSize: 12, padding: '3px 10px', borderRadius: 100, border: '1px solid #d4d2cc', background: '#fff', cursor: 'pointer', fontWeight: 600 }}>Abgelehnte anzeigen</button>}
+          </div>
+        )}
 
         <div style={{ padding: 20 }}>
           {fruehere.length > 0 && (
