@@ -1,4 +1,5 @@
 // Geteilte Bewerber-Liste + Kandidatenakte (Drawer).
+import { anzeigeAntworten, hatUebersetzung, spracheVon, istFremdsprachig, sprachTooltip, SPRACH_LABEL } from '../lib/bewerbungSprache.js';
 //
 // EINE Komponente, zwei Modi:
 //  - modus='kunde'  → Portal (Notizen ÜBER den Kandidaten sichtbar; Kundenfeedback + Kommentar editierbar)
@@ -588,10 +589,21 @@ function FilterBar({ cols, bewerbungen, filters, setFilters, primary }) {
   );
 }
 
+function SprachBadge({ b }) {
+  return (
+    <span title={sprachTooltip(b)} style={{ flexShrink: 0, fontSize: 10, fontWeight: 700, background: '#e0f2fe', color: '#075985', border: '1px solid #bae6fd', borderRadius: 4, padding: '0 5px', lineHeight: '15px', cursor: 'help' }}>
+      {spracheVon(b).toUpperCase()}
+    </span>
+  );
+}
+
 /* ══════════════════════ Liste ══════════════════════ */
 export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde', ampelFilter, onAmpelFilter, akteBewId, onAkte, onPatch, onFeedback, onKommentar, onSpalte, onVorqual, onStandardVorqual, onAnruf, onGesellenwerk, onGesellenwerkOptin, gwMailReady = false, onReload, onSpaltenSpeichern, nutzerId, kundenSpalten, onKundenStandard }) {
   const [filter, setFilter] = useState('alle');
   const [fbFilter, setFbFilter] = useState('alle');
+  const [sprachFilter, setSprachFilter] = useState('alle');
+  // Fremdsprachige Bewerbungen: Standard ist die deutsche Fassung; intern umschaltbar.
+  const [zeigeOriginal, setZeigeOriginal] = useState(false);
   // Abgelehnte (Ungeeignet/Absage/Absage nach VG): im Portal standardmäßig aus,
   // intern standardmäßig an (Gesellenwerk-Vormerkungen sollen sichtbar bleiben).
   const [zeigeAbgelehnte, setZeigeAbgelehnte] = useState(modus === 'intern');
@@ -606,6 +618,11 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
   if (fbFilter !== 'alle') gefiltert = gefiltert.filter(b => feedbackChipOf(b) === fbFilter);
   if (!abgelehntSichtbar) gefiltert = gefiltert.filter(b => !istAbgelehnt(b));
   if (ampelFilter) gefiltert = gefiltert.filter(b => ampelOf(b.notiz) === ampelFilter);
+  // Sprach-Chip nur, wenn die Stelle Bewerbungen aus mehr als einer Sprache hat.
+  const sprachen = [...new Set(bewerbungen.map(spracheVon))].sort((a, b) => (a === 'de' ? -1 : b === 'de' ? 1 : a.localeCompare(b)));
+  if (sprachen.length > 1 && sprachFilter !== 'alle') gefiltert = gefiltert.filter(b => spracheVon(b) === sprachFilter);
+  const gibtUebersetzung = bewerbungen.some(hatUebersetzung);
+  const antwortenVon = b => anzeigeAntworten(b, zeigeOriginal);
   // Akte hängt an der ID, nie an der Position. Fehlt die Bewerbung kurzzeitig in den
   // Daten (z. B. während eines Neuladens), bleibt der zuletzt bekannte Stand offen.
   const akteLetzte = useRef(null);
@@ -633,11 +650,11 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
 
   // Volle Arbeitsliste: Funnel-Antworten (alle Fragen) + kundensichtbare Custom-Spalten + E-Mail/Telefon.
   const frageSpalten = [];
-  for (const b of bewerbungen) for (const a of (Array.isArray(b.antworten) ? b.antworten : [])) {
+  for (const b of bewerbungen) for (const a of antwortenVon(b)) {
     const f = (a?.frage_text || '').trim();
     if (f && !frageSpalten.includes(f)) frageSpalten.push(f);
   }
-  const antwortFor = (b, frage) => (Array.isArray(b.antworten) ? b.antworten : []).find(a => (a?.frage_text || '').trim() === frage)?.antwort || '';
+  const antwortFor = (b, frage) => antwortenVon(b).find(a => (a?.frage_text || '').trim() === frage)?.antwort || '';
   // Standort: kommt aus der Funnel-Frage „Für welchen Standort …" → eigene Spalte
   // direkt nach „Eingang" (nicht doppelt bei den Funnel-Antworten).
   const standortFrage = frageSpalten.find(f => STANDORT_RE.test(f)) || null;
@@ -723,6 +740,7 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
           <span style={{ position: 'absolute', bottom: -1, right: -1, width: 9, height: 9, borderRadius: '50%', background: AMPEL_FARBE[amp], border: '2px solid #fff' }} />
         </span>
         <span style={{ fontWeight: 600, color: '#1b3f80', textDecoration: 'underline' }}>{b.name || '—'}</span>
+        {istFremdsprachig(b) && <SprachBadge b={b} />}
         {dubs.length > 1 && <span title={dubTitle} style={{ flexShrink: 0, fontSize: 10, fontWeight: 700, background: '#fef3c7', color: '#92400e', borderRadius: 100, padding: '1px 6px', cursor: 'help' }}>{dubs.length}×</span>}
         {neuerKomm && <span title="Neuer Kommentar vom Kunden" style={{ flexShrink: 0 }}>💬</span>}
         {intern && b.gesellenwerk && <GwBadge gw={b.gesellenwerk} compact />}
@@ -918,6 +936,29 @@ export function BewerberListe({ job, bewerbungen, kunde, primary, modus = 'kunde
             }}>{f === 'alle' ? 'Alle' : FEEDBACK_CHIPS.find(o => o.key === f).label}{anz != null && <span style={{ opacity: 0.7, fontWeight: 400 }}> {anz}</span>}</button>
           );
         })}
+        {sprachen.length > 1 && (
+          <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', marginLeft: 8 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: '#9a9994', textTransform: 'uppercase', letterSpacing: 0.3, marginRight: 2 }}>Sprache</span>
+            {['alle', ...sprachen].map(sp => {
+              const aktiv = sprachFilter === sp;
+              const anz = sp === 'alle' ? null : bewerbungen.filter(b => spracheVon(b) === sp).length;
+              return (
+                <button key={sp} onClick={() => setSprachFilter(sp)} title={sp === 'alle' ? undefined : SPRACH_LABEL[sp] || sp} style={{
+                  fontSize: 12, padding: '4px 11px', borderRadius: 100, cursor: 'pointer',
+                  border: aktiv ? `1.5px solid ${primary}` : '1px solid #ececea',
+                  background: aktiv ? primary : '#fff', color: aktiv ? '#fff' : '#0a0a0a', fontWeight: aktiv ? 700 : 500,
+                }}>{sp === 'alle' ? 'Alle' : sp.toUpperCase()}{anz != null && <span style={{ opacity: 0.7, fontWeight: 400 }}> {anz}</span>}</button>
+              );
+            })}
+          </span>
+        )}
+        {intern && gibtUebersetzung && (
+          <button type="button" role="switch" aria-checked={zeigeOriginal} onClick={() => setZeigeOriginal(v => !v)}
+            title={zeigeOriginal ? 'Deutsche Fassung anzeigen' : 'Antworten fremdsprachiger Bewerbungen im Original anzeigen'}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '4px 11px', borderRadius: 100, border: zeigeOriginal ? `1.5px solid ${primary}` : '1px solid #ececea', background: zeigeOriginal ? '#eef3ff' : '#fff', color: '#0a0a0a', cursor: 'pointer', fontWeight: 600, whiteSpace: 'nowrap' }}>
+            🌐 Original anzeigen
+          </button>
+        )}
         {abgelehntEingaenge > 0 && (
           <button type="button" role="switch" aria-checked={zeigeAbgelehnte} onClick={() => setZeigeAbgelehnte(v => !v)}
             title={zeigeAbgelehnte ? 'Abgelehnte ausblenden' : 'Abgelehnte grau hinterlegt einblenden'}
@@ -1057,7 +1098,9 @@ export function BewerberAkte({ bewerbung: b, job, kunde, primary, modus = 'kunde
   }
   const struktur = job.kriterien_struktur || { ko: [], muss: [], wunsch: [] };
   const check = n.kriterien_check || {};
-  const antworten = Array.isArray(b.antworten) ? b.antworten : [];
+  const [akteOriginal, setAkteOriginal] = useState(false);
+  const uebersetzt = hatUebersetzung(b);
+  const antworten = anzeigeAntworten(b, akteOriginal);
   const anhaenge = Array.isArray(b.anhaenge) ? b.anhaenge : [];
   const amp = ampelOf(n);
   const editierbar = modus === 'intern' && typeof onPatch === 'function';
@@ -1113,7 +1156,7 @@ export function BewerberAkte({ bewerbung: b, job, kunde, primary, modus = 'kunde
               <span style={{ position: 'absolute', bottom: 0, right: 0, width: 12, height: 12, borderRadius: '50%', background: AMPEL_FARBE[amp], border: '2px solid #fff' }} />
             </span>
             <div>
-              <h2 style={{ margin: 0, fontSize: 19 }}>{b.name || 'Bewerber:in'}</h2>
+              <h2 style={{ margin: 0, fontSize: 19, display: 'flex', alignItems: 'center', gap: 8 }}>{b.name || 'Bewerber:in'}{istFremdsprachig(b) && <SprachBadge b={b} />}</h2>
               <div style={{ fontSize: 12, color: '#5a5955' }}>{job.stelle} · Eingang {new Date(b.created_at).toLocaleDateString('de-DE')}</div>
             </div>
           </div>
@@ -1245,7 +1288,11 @@ export function BewerberAkte({ bewerbung: b, job, kunde, primary, modus = 'kunde
               ))}
 
           {antworten.length > 0 && <>
-            <h3 style={h3}>Funnel-Antworten</h3>
+            <h3 style={{ ...h3, display: 'flex', alignItems: 'center', gap: 8 }}>
+              Funnel-Antworten
+              {uebersetzt && <span style={{ fontSize: 11, fontWeight: 500, color: '#5a5955' }}>{akteOriginal ? `Original (${SPRACH_LABEL[spracheVon(b)] || spracheVon(b)})` : `übersetzt aus dem ${SPRACH_LABEL[spracheVon(b)] || spracheVon(b)}en`}</span>}
+              {uebersetzt && <button type="button" onClick={() => setAkteOriginal(v => !v)} style={{ marginLeft: 'auto', fontSize: 11.5, background: 'none', border: 'none', color: '#1b3f80', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>{akteOriginal ? 'Deutsche Fassung' : 'Original anzeigen'}</button>}
+            </h3>
             {antworten.map((a, i) => <div key={i} style={{ fontSize: 13, padding: '3px 0' }}><span style={{ color: '#5a5955' }}>{frageTitel(a.frage_text)}:</span> <strong>{a.antwort}{a.ko ? ' ⚠️ (KO)' : ''}</strong></div>)}
           </>}
 

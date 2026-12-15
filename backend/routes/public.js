@@ -1172,7 +1172,7 @@ router.get('/bewerbungen/:token', async (req, res) => {
 
   const { data: bewerbungenRaw, error } = await supabase
     .from('talentone_bewerbungen')
-    .select('id, name, email, telefon, antworten, quelle, ko_kriterium, created_at, anhaenge')
+    .select('id, name, email, telefon, antworten, quelle, ko_kriterium, created_at, anhaenge, sprache, uebersetzung')
     .eq('job_id', job.id)
     .order('created_at', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });

@@ -1,3 +1,4 @@
+import { anzeigeAntworten, hatUebersetzung } from './bewerbungSprache.js';
 // Normalisiert eine Bewerbung, deren antworten[] noch rohe Perspective-Payload-Keys
 // (profile / values / titles / meta / …) enthalten. Liefert ein sauberes
 // { name, email, telefon, antworten:[{frage_text, antwort}] }.
@@ -51,7 +52,10 @@ export function normalizeBewerbung(bewerbung) {
   // Legacy-Key {frage,antwort} (3 alte Webhook-Zeilen) ODER als Objekt
   // {frage_text: antwort} (~10 ältere Importe). Alle drei auf das Paar-Array normalisieren.
   let rawAntworten;
-  if (Array.isArray(bewerbung.antworten)) {
+  if (hatUebersetzung(bewerbung)) {
+    // Fremdsprachiger Funnel: überall außerhalb der Bewerberliste die deutsche Fassung.
+    rawAntworten = anzeigeAntworten(bewerbung);
+  } else if (Array.isArray(bewerbung.antworten)) {
     rawAntworten = bewerbung.antworten.map(a => (a && a.frage_text == null && a.frage != null) ? { ...a, frage_text: a.frage } : a);
   } else if (bewerbung.antworten && typeof bewerbung.antworten === 'object') {
     rawAntworten = Object.entries(bewerbung.antworten).map(([frage_text, antwort]) => ({ frage_text, antwort }));

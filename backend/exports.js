@@ -232,6 +232,9 @@ export function bewerbungQuelleLabel(bewerbung) {
   return 'Bewerbungs-Funnel';                          // neutral, wenn Herkunft unklar
 }
 
+const SPRACH_ADJ = { pl: 'Polnischen', en: 'Englischen', ru: 'Russischen', uk: 'Ukrainischen', tr: 'Türkischen', ar: 'Arabischen', ro: 'Rumänischen' };
+function sprachAdjektiv(code) { return SPRACH_ADJ[code] || code?.toUpperCase() || ''; }
+
 export async function sendBewerbungsMail({ kunde, job, bewerbung, sheetUrl, eingegangenAm = null }) {
   if (!process.env.RESEND_API_KEY) {
     console.warn('[bewerbungs-mail] RESEND_API_KEY fehlt — überspringe.');
@@ -273,16 +276,24 @@ export async function sendBewerbungsMail({ kunde, job, bewerbung, sheetUrl, eing
   const quelle = bewerbungQuelleLabel(bewerbung);
 
   const antworten = Array.isArray(bewerbung?.antworten) ? bewerbung.antworten : [];
+  // Fremdsprachiger Funnel: deutsche Fassung zeigen, darunter klein das Original.
+  const deFassung = (bewerbung?.sprache && bewerbung.sprache !== 'de' && Array.isArray(bewerbung?.uebersetzung?.antworten)
+    && bewerbung.uebersetzung.antworten.length === antworten.length) ? bewerbung.uebersetzung.antworten : null;
+  const txt = (v) => escape(typeof v === 'object' && v !== null ? JSON.stringify(v) : (v || '—'));
   const antwortenHtml = antworten.length === 0 ? '' : `
-<h2 style="font-size:14px;font-weight:700;color:#0a0a0a;margin:24px 0 10px;">Antworten</h2>
+<h2 style="font-size:14px;font-weight:700;color:#0a0a0a;margin:24px 0 10px;">Antworten${deFassung ? ` <span style="font-size:11px;font-weight:600;color:#5a5955;">(aus dem Polnischen übersetzt)</span>`.replace('Polnischen', sprachAdjektiv(bewerbung.sprache)) : ''}</h2>
 <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
-${antworten.map(a => {
+${antworten.map((orig, i) => {
+  const a = deFassung ? { ...orig, ...deFassung[i], ko: orig?.ko === true || deFassung[i]?.ko === true } : orig;
   const koAntwort = a?.ko === true;
-  const antwortText = escape(typeof a.antwort === 'object' ? JSON.stringify(a.antwort) : (a.antwort || '—'));
+  const antwortText = txt(a.antwort);
+  const zeigeOriginal = deFassung && (String(orig?.frage_text ?? '') !== String(a.frage_text ?? '') || String(orig?.antwort ?? '') !== String(a.antwort ?? ''));
+  const originalHtml = zeigeOriginal
+    ? `<div style="font-size:11px;font-weight:400;color:#8a8984;margin-top:3px;">Original: ${escape(orig?.frage_text || '')} — ${txt(orig?.antwort)}</div>` : '';
   return `
   <tr>
     <td style="padding:8px 0;border-bottom:1px solid #ececea;font-size:12px;${koAntwort ? 'color:#a15c00;font-weight:600;' : 'color:#5a5955;'}width:45%;vertical-align:top;">${escape(a.frage_text || a.frage_id || '—')}</td>
-    <td style="padding:8px 0;border-bottom:1px solid #ececea;font-size:13px;font-weight:500;${koAntwort ? 'color:#a15c00;' : 'color:#0a0a0a;'}">${koAntwort ? '⚠️ ' : ''}${antwortText}${koAntwort ? ' <span style="font-size:11px;font-weight:700;">(KO)</span>' : ''}</td>
+    <td style="padding:8px 0;border-bottom:1px solid #ececea;font-size:13px;font-weight:500;${koAntwort ? 'color:#a15c00;' : 'color:#0a0a0a;'}">${koAntwort ? '⚠️ ' : ''}${antwortText}${koAntwort ? ' <span style="font-size:11px;font-weight:700;">(KO)</span>' : ''}${originalHtml}</td>
   </tr>`;
 }).join('')}
 </table>`;

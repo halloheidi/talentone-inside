@@ -532,6 +532,11 @@ async function insertBewerbungUndBenachrichtige({ contact, job, funnel, zuordnun
         ? (await supabase.from('talentone_kunden').select('*').eq('id', job.kunde_id).maybeSingle()).data
         : null;
 
+      // Sprache bestimmen + bei Fremdsprache einmalig ins Deutsche übersetzen
+      // (vor der Kunden-Mail, damit sie die deutsche Fassung zeigt). Wirft nie.
+      const { verarbeiteBewerbungSprache } = await import('../bewerbung-sprache.js');
+      const bewSpr = await verarbeiteBewerbungSprache({ ...bew, job_id: bew.job_id || job?.id || null });
+
       const { syncBewerbungToSheet } = await import('../sheets-sync.js');
       await syncBewerbungToSheet({ bewerbung: { ...bew, anhaenge: anhaengeFinal }, job, kunde });
 
@@ -548,7 +553,7 @@ async function insertBewerbungUndBenachrichtige({ contact, job, funnel, zuordnun
         const { sendBewerbungsMail } = await import('../exports.js');
         // anhaenge: gespiegelte Form mitgeben — sendBewerbungsMail baut daraus
         // stabile Portal-Token-Download-Links (keine rohe Signed URL in der Mail).
-        await sendBewerbungsMail({ kunde, job, bewerbung: { ...bew, anhaenge: anhaengeFinal, quelle: 'perspective' }, sheetUrl });
+        await sendBewerbungsMail({ kunde, job, bewerbung: { ...bew, sprache: bewSpr?.sprache, uebersetzung: bewSpr?.uebersetzung || null, anhaenge: anhaengeFinal, quelle: 'perspective' }, sheetUrl });
       }
       if (zuordnungUnklar) {
         const { sendBewerbungUnzugeordnetWarnung } = await import('../mail.js');
