@@ -1,6 +1,7 @@
 // Public Routen — KEIN Login nötig, aber abgesichert per Token im Pfad.
 // Wird in server.js OHNE requireAuth gemountet.
 
+import { versandGesperrt } from '../eigene-anzeige.js';
 import { Router } from 'express';
 import { supabase } from '../supabase.js';
 import { effektiveVorqualFelder } from '../vorqualifizierung.js';
@@ -554,7 +555,8 @@ router.get('/review/:token', async (req, res) => {
   const { data: creatives = [] } = await supabase
     .from('talentone_creatives').select('*').eq('job_id', job.id)
     .neq('archiviert', true)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .then(r => ({ ...r, data: (r.data || []).filter(c => !versandGesperrt(c)) }));
   const { data: adcopies = [] } = await supabase
     .from('talentone_adcopies').select('*').eq('job_id', job.id);
   const { data: funnel } = await supabase
@@ -678,7 +680,7 @@ router.post('/review/:token', async (req, res) => {
   // Snapshot der referenzierten Creatives + Adcopies zum Zeitpunkt des Reviews
   // → bleibt erhalten auch wenn Creatives später regeneriert/gelöscht werden.
   const [{ data: creativesNow = [] }, { data: adcopiesNow = [] }] = await Promise.all([
-    supabase.from('talentone_creatives').select('id, bild_url, bild_ohne_logo_url, format, typ, quelle').eq('job_id', job.id).neq('archiviert', true),
+    supabase.from('talentone_creatives').select('id, bild_url, bild_ohne_logo_url, format, typ, quelle, render_spec').eq('job_id', job.id).neq('archiviert', true).then(r => ({ ...r, data: (r.data || []).filter(c => !versandGesperrt(c)) })),
     supabase.from('talentone_adcopies').select('id, stil').eq('job_id', job.id),
   ]);
   const kommentare_snapshot = {};
@@ -719,7 +721,7 @@ router.post('/review/:token', async (req, res) => {
         .from('talentone_kunden').select('*').eq('id', job.kunde_id).maybeSingle();
       // Creatives + Adcopies laden, damit die Mail Thumbnails + Style-Labels zeigen kann
       const [{ data: creatives = [] }, { data: adcopies = [] }] = await Promise.all([
-        supabase.from('talentone_creatives').select('id, bild_url, bild_ohne_logo_url, format, typ, quelle').eq('job_id', job.id).neq('archiviert', true),
+        supabase.from('talentone_creatives').select('id, bild_url, bild_ohne_logo_url, format, typ, quelle, render_spec').eq('job_id', job.id).neq('archiviert', true).then(r => ({ ...r, data: (r.data || []).filter(c => !versandGesperrt(c)) })),
         supabase.from('talentone_adcopies').select('id, stil, text').eq('job_id', job.id),
       ]);
       const jobUrl = `${getPublicBaseUrl('talentone')}/kunden/${job.kunde_id}/jobs/${job.id}/export`;
@@ -2038,7 +2040,7 @@ router.get('/portal/:token', async (req, res) => {
         : { data: [] },
       jobIds.length
         ? supabase.from('talentone_creatives')
-            .select('id, job_id, format, typ, bild_url, bild_ohne_logo_url, adcopy_id, created_at, archiviert')
+            .select('id, job_id, format, typ, bild_url, bild_ohne_logo_url, adcopy_id, created_at, archiviert, render_spec')
             .in('job_id', jobIds)
             .neq('archiviert', true)
             .eq('sprache', 'de') // PL-Sprachvarianten bleiben intern (Entwurf)
@@ -2221,7 +2223,7 @@ router.get('/portal/:token', async (req, res) => {
         (bewerbungenRes.data || []).map(b => ({ ...b, vorqualifizierung_werte: vorqualWerteByBew[b.id] || {}, ...(kontaktByBew[b.id] || { kontaktversuche: [], erreicht_am: null }), notiz: notizByBew[b.id] || null, feedback: feedbackByBew[b.id] || null, kommentare: kommentareByBew[b.id] || [], spalten_werte: spaltenWerteByBew[b.id] || {} })),
         { token: req.params.token }
       ),
-      creatives: creativesRes.data || [],
+      creatives: (creativesRes.data || []).filter(c => !versandGesperrt(c)).map(({ render_spec, ...c }) => c),
       adcopies: adcopiesRes.data || [],
       avv: {
         erforderlich: kunde.portal_zugang === 'account' && !istStaff && !avvAngenommen,
@@ -2379,7 +2381,7 @@ router.post('/portal/:token/creative/:id/ueberarbeitung', async (req, res) => {
     try {
       const [{ data: kundeFull }, { data: creatives = [] }, { data: adcopies = [] }] = await Promise.all([
         supabase.from('talentone_kunden').select('*').eq('id', kunde.id).maybeSingle(),
-        supabase.from('talentone_creatives').select('id, bild_url, bild_ohne_logo_url, format, typ, quelle').eq('job_id', job.id).neq('archiviert', true),
+        supabase.from('talentone_creatives').select('id, bild_url, bild_ohne_logo_url, format, typ, quelle, render_spec').eq('job_id', job.id).neq('archiviert', true).then(r => ({ ...r, data: (r.data || []).filter(c => !versandGesperrt(c)) })),
         supabase.from('talentone_adcopies').select('id, stil, text').eq('job_id', job.id),
       ]);
       const jobUrl = `${getPublicBaseUrl('talentone')}/kunden/${kunde.id}/jobs/${job.id}/export`;

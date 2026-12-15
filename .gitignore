@@ -15,3 +15,6 @@ dist/
 
 # Bestandskunden-Import: diese CSVs sind gewollte Datendateien
 !backend/scripts/import/*.csv
+
+# Verprobung Eigene Anzeige (echte Kundenfotos)
+docs/verprobung-eigene-anzeige-2026-12-15/

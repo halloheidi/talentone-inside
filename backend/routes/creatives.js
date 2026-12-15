@@ -30,6 +30,8 @@ import { erzeugeAnimiertesCreative } from '../animate.js';
 import { identitaet } from '../identitaet.js';
 import { SPRACHEN, istSprache, uebersetzeFelder, liesUndUebersetzeKi, entferneTexteAusBild, laengenWarnungen, findeGesichter, textSchluessel, aufZeilen } from '../sprachvariante.js';
 import { registriereLaufTyp, starteLauf, aktiverLauf, letzterLauf, aktualisiereLauf, beendeLauf, fuehreAus, istBeendet } from '../laeufe.js';
+import { ladeAusgangslage, entwirfMotive, normalisiereMotiv, renderMotiv, EA_FORMATE, verbessereFoto, erzeugeKiBild } from '../eigene-anzeige.js';
+import { randomUUID } from 'node:crypto';
 
 // Lädt den Kunden eines Jobs und wendet die neutrale Identität an, falls die Stelle anonym ist.
 // EINE Quelle für alle Creative-/Overlay-/Prompt-Stellen — so leakt keine echte Kundenidentität
@@ -1913,6 +1915,165 @@ function identitaetsclaimGrund(spruch) {
   if (/\b[A-ZÄÖÜ][a-zäöü]+\s+[A-ZÄÖÜ][a-zäöü]+,\s*(unser|unsere|mitarbeiter|kollege|kollegin|chef)/i.test(s)) return 'Namentliche Testimonial-Zuschreibung';
   return null;
 }
+
+/* ═══════════════ Creatives V2 · Modus „Eigene Anzeige“ (Foto + Typografie) ═══════════════
+   1. GET  /v2/eigene-anzeige/ausgangslage?job_id   → Karte (Fakten, CTR/CPL, Creatives, Fotos, Farben)
+   2. POST /v2/eigene-anzeige/motive { job_id, wunsch? } → 4 Motive (Entwurf, nichts gespeichert)
+   3. POST /v2/eigene-anzeige/vorschau { job_id, motiv, format? } → PNG als data-URI (nichts gespeichert)
+   4. POST /v2/eigene-anzeige/render { job_id, motive[] } → je Motiv 3 Creatives (render_spec.kind='eigene_anzeige')
+   5. PATCH /:id/eigene-anzeige { motiv, alle_formate? } → Texte ändern, neu rendern (ganze Motiv-Gruppe) */
+async function eaKontext(job_id) {
+  const a = await ladeAusgangslage(job_id);
+  const { data: job } = await supabase.from('talentone_jobs').select('*').eq('id', job_id).maybeSingle();
+  const kunde = await ladeIdentitaet(job);
+  let logoBuffer = null;
+  if (kunde?.logo_url || kunde?.logo_transparent_url) {
+    try { logoBuffer = await resolveTransparentLogo(kunde); } catch (err) { console.warn('[eigene-anzeige] Logo:', err.message); }
+  }
+  return { a, job, kunde, logoBuffer };
+}
+
+router.get('/v2/eigene-anzeige/ausgangslage', async (req, res) => {
+  const job_id = req.query.job_id;
+  if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
+  try { res.json(await ladeAusgangslage(job_id)); }
+  catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+
+router.post('/v2/eigene-anzeige/motive', async (req, res) => {
+  const { job_id, wunsch } = req.body || {};
+  if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
+  try {
+    const a = await ladeAusgangslage(job_id);
+    const r = await entwirfMotive(a, { wunsch: String(wunsch || '').slice(0, 600) });
+    console.log(`[eigene-anzeige] Motive job=${job_id} tokens=${r.tokens.input}/${r.tokens.output} kosten=$${r.kosten_usd}`);
+    res.json({ ...r, ausgangslage: a });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+
+router.post('/v2/eigene-anzeige/vorschau', async (req, res) => {
+  const { job_id, motiv, format = 'quadrat' } = req.body || {};
+  if (!job_id || !motiv) return res.status(400).json({ error: 'job_id und motiv sind Pflicht.' });
+  try {
+    const { a, logoBuffer } = await eaKontext(job_id);
+    const m = normalisiereMotiv(motiv, a);
+    const { bilder, freigabeFehlt } = await renderMotiv({ motiv: m, farben: a.farben, fotos: a.fotos, logoBuffer, formate: [EA_FORMATE.includes(format) ? format : 'quadrat'] });
+    res.json({ motiv: m, freigabe_fehlt: freigabeFehlt, bild: `data:image/png;base64,${bilder[0].buffer.toString('base64')}` });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+
+/* Bildquelle b): Kundenfoto verbessert (lokal, Personen unverändert). Vorher/Nachher-URLs. */
+router.post('/v2/eigene-anzeige/foto-verbessern', async (req, res) => {
+  const { job_id, foto_id, freistellen = true } = req.body || {};
+  if (!job_id || !foto_id) return res.status(400).json({ error: 'job_id und foto_id sind Pflicht.' });
+  try {
+    const a = await ladeAusgangslage(job_id);
+    const foto = a.fotos.find(f => f.id === foto_id);
+    if (!foto) return res.status(404).json({ error: 'Foto gehört nicht zu diesem Kunden.' });
+    res.json(await verbessereFoto({ foto, jobId: job_id, freistellen: !!freistellen }));
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+
+/* Bildquelle c): KI-Bild ohne Text (gpt-image-2, 1 Bild, kostenpflichtig). */
+router.post('/v2/eigene-anzeige/ki-bild', async (req, res) => {
+  const { job_id, szene } = req.body || {};
+  if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
+  try {
+    const { data: job } = await supabase.from('talentone_jobs').select('*').eq('id', job_id).maybeSingle();
+    if (!job) return res.status(404).json({ error: 'Stelle nicht gefunden.' });
+    const kunde = await ladeIdentitaet(job);
+    const { data: k } = await supabase.from('talentone_kunden').select('keine_ki_bilder').eq('id', job.kunde_id).maybeSingle();
+    if (k?.keine_ki_bilder) return res.status(403).json({ error: 'Für diesen Kunden sind KI-Bilder deaktiviert.' });
+    const r = await erzeugeKiBild({ job, kunde, szene, jobId: job_id });
+    console.log(`[eigene-anzeige] KI-Bild ${job_id} erzeugt (gpt-image-2, 1536x1024)`);
+    res.json(r);
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+
+// Fehlende Bild-Vorstufen vor dem Speichern nachziehen (verbessert lokal; KI nur mit Szene).
+async function eaBildVorbereiten({ job_id, motiv, a }) {
+  if (motiv.vorlage !== 'foto_oben') return motiv;
+  if (motiv.bildquelle === 'verbessert' && !motiv.bild_verbessert_url && motiv.bildwahl) {
+    const foto = a.fotos.find(f => f.id === motiv.bildwahl);
+    const v = await verbessereFoto({ foto, jobId: job_id, freistellen: true });
+    return { ...motiv, bild_verbessert_url: v.url };
+  }
+  if (motiv.bildquelle === 'ki' && !motiv.ki_bild_url) {
+    const { data: job } = await supabase.from('talentone_jobs').select('*').eq('id', job_id).maybeSingle();
+    const kunde = await ladeIdentitaet(job);
+    const r = await erzeugeKiBild({ job, kunde, szene: motiv.szene, jobId: job_id });
+    return { ...motiv, ki_bild_url: r.url, szene: r.szene };
+  }
+  return motiv;
+}
+
+async function eaSpeichern({ job_id, motiv, a, logoBuffer, gruppe, formate = EA_FORMATE }) {
+  motiv = await eaBildVorbereiten({ job_id, motiv, a });
+  const { bilder, freigabeFehlt } = await renderMotiv({ motiv, farben: a.farben, fotos: a.fotos, logoBuffer, formate });
+  const out = [];
+  for (const b of bilder) {
+    const key = `eigene-anzeige/${job_id}/${gruppe}-${b.format}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.png`;
+    const url = await uploadBuffer({ bucket: CREATIVES_BUCKET, path: key, buffer: b.buffer, contentType: 'image/png' });
+    out.push({ format: b.format, bild_url: url });
+  }
+  const renderSpec = {
+    kind: 'eigene_anzeige', gruppe, vorlage: motiv.vorlage, foto_id: motiv.bildwahl || null, bildquelle: motiv.bildquelle || 'original', motiv,
+    farben: { haupt: a.farben.haupt, akzent: a.farben.akzent, quelle: a.farben.quelle },
+    freigabe_fehlt: freigabeFehlt,
+  };
+  return { out, renderSpec, freigabeFehlt, motiv };
+}
+
+router.post('/v2/eigene-anzeige/render', async (req, res) => {
+  const { job_id, motive } = req.body || {};
+  if (!job_id || !Array.isArray(motive) || !motive.length) return res.status(400).json({ error: 'job_id und motive[] sind Pflicht.' });
+  if (motive.length > 4) return res.status(400).json({ error: 'Höchstens 4 Motive je Lauf.' });
+  try {
+    const { a, logoBuffer } = await eaKontext(job_id);
+    const angelegt = [];
+    for (const roh of motive) {
+      const motiv = normalisiereMotiv(roh, a);
+      const gruppe = randomUUID();
+      const { out, renderSpec } = await eaSpeichern({ job_id, motiv, a, logoBuffer, gruppe });
+      const rows = out.map(o => ({
+        job_id, format: o.format, typ: 'bild', status: 'fertig', bild_url: o.bild_url, bild_ohne_logo_url: null,
+        prompt: `Eigene Anzeige · ${motiv.vorlage} · Hook: "${motiv.ueberschrift.replace(/\*/g, '').slice(0, 120)}"`,
+        render_spec: renderSpec, referenzbild_id: motiv.bildwahl || null, quelle: 'eigene_anzeige',
+      }));
+      const { data, error } = await supabase.from('talentone_creatives').insert(rows).select();
+      if (error) return res.status(500).json({ error: `DB-Insert fehlgeschlagen: ${error.message}` });
+      angelegt.push(...(data || []));
+    }
+    res.status(201).json({ creatives: angelegt });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+
+router.patch('/:id/eigene-anzeige', async (req, res) => {
+  const { motiv: neu, alle_formate = true } = req.body || {};
+  try {
+    const { data: c } = await supabase.from('talentone_creatives').select('*').eq('id', req.params.id).maybeSingle();
+    if (!c || c.render_spec?.kind !== 'eigene_anzeige') return res.status(404).json({ error: 'Kein Creative im Modus „Eigene Anzeige“.' });
+    const { a, logoBuffer } = await eaKontext(c.job_id);
+    const motiv = normalisiereMotiv({ ...c.render_spec.motiv, ...(neu || {}) }, a);
+    const gruppe = c.render_spec.gruppe;
+    let ziele = [c];
+    if (alle_formate && gruppe) {
+      const { data = [] } = await supabase.from('talentone_creatives').select('*').eq('job_id', c.job_id).neq('archiviert', true).eq('render_spec->>gruppe', gruppe);
+      ziele = data?.length ? data : [c];
+    }
+    const { out, renderSpec } = await eaSpeichern({ job_id: c.job_id, motiv, a, logoBuffer, gruppe: gruppe || randomUUID(), formate: ziele.map(z => z.format) });
+    const aktualisiert = [];
+    for (const z of ziele) {
+      const o = out.find(x => x.format === z.format);
+      const { data } = await supabase.from('talentone_creatives').update({
+        bild_url: o.bild_url, render_spec: renderSpec, referenzbild_id: motiv.bildwahl || null,
+        prompt: `Eigene Anzeige · ${motiv.vorlage} · Hook: "${motiv.ueberschrift.replace(/\*/g, '').slice(0, 120)}"`,
+      }).eq('id', z.id).select().maybeSingle();
+      if (data) aktualisiert.push(data);
+    }
+    res.json({ creatives: aktualisiert });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
 
 /* POST /api/creatives/v2/szenen-komposition
    body: { job_id, foto_id, spruch?, text_stil?, format?, kunde_informiert_bestaetigt? }

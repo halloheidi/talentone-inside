@@ -65,7 +65,10 @@ function buildOverlayHtml(ctx) {
   const stelleFontSize  = isStory ? 74 : isFeed ? 68 : 62;
   const benefitFontSize = isStory ? 30 : isFeed ? 28 : 26;
   const metaFontSize    = isStory ? 28 : isFeed ? 26 : 24;
-  const jobBlockHeight  = isStory ? '38%' : '40%';
+  const jobBlockHeight  = isStory ? '48%' : '40%';
+  // Story-Schutzzonen (Instagram/Facebook): oben 250 px, unten 330 px bleiben frei.
+  const safeTop    = isStory ? 250 : 60;
+  const safeBottom = isStory ? 330 : (isPortrait ? 70 : 56);
   const gradientHeight = 140; // sanfter Uebergang ueber dem Job-Block
 
   const metaParts = [
@@ -88,7 +91,7 @@ function buildOverlayHtml(ctx) {
   /* Hook-Banner oben */
   .hook-banner {
     position: absolute;
-    top: 60px;
+    top: ${safeTop}px;
     left: 60px;
     right: 60px;
     padding: 28px 36px;
@@ -106,7 +109,7 @@ function buildOverlayHtml(ctx) {
   /* Logo oben rechts */
   .logo {
     position: absolute;
-    top: 60px;
+    top: ${safeTop}px;
     right: 60px;
     max-height: 96px;
     max-width: 220px;
@@ -136,7 +139,7 @@ function buildOverlayHtml(ctx) {
     height: ${jobBlockHeight};
     background: ${primary};
     color: ${ink};
-    padding: ${isPortrait ? 60 : 48}px 60px ${isPortrait ? 70 : 56}px;
+    padding: ${isPortrait ? 60 : 48}px 60px ${safeBottom}px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;

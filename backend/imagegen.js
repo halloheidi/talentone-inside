@@ -755,6 +755,31 @@ ABSOLUTES VERBOT (führt zur Verwerfung):
 Das Bild muss aussehen wie ein reines Pressefoto/Stockfoto der Szene — vollständig textfrei, ohne jedes Grafik- oder CI-Element. Ränder ruhig halten für spätere Overlays. Keine QR-Codes, keine Rahmen ums Bild.`;
 }
 
+/**
+ * Textfreies Szenenbild für „Eigene Anzeige“ (Bildquelle KI): gleiche Motiv-Auflage wie
+ * der Strikt-Modus (kein Text, keine Schrift, kein Logo, keine Grafikflächen), aber im
+ * Querformat 3:2, weil das Bild in den Fotostreifen der Vorlage „Foto oben“ kommt.
+ * Rückgabe: { buffer, prompt }. Lädt nichts hoch.
+ */
+export async function generateTextfreiesMotiv({ job, kunde, szene }) {
+  if (!process.env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY nicht gesetzt.');
+  if (kunde?.keine_ki_bilder) throw new Error('Für diesen Kunden sind KI-Bilder deaktiviert.');
+  const basis = buildPromptStrikt({ job, kunde, motiv: szene, format: 'quadrat', mode: 'ki', hasLogo: false, person: null });
+  const prompt = basis.replace('quadratisch (1:1, geeignet für Feed-Posts)',
+    'im Querformat (3:2). Hauptmotiv mittig, Köpfe nicht am oberen Rand, oben und unten etwas Luft — das Bild wird später als Streifen beschnitten')
+    + '\n\nNOCHMALS: kein Text, keine Schrift, kein Logo im Bild — auch nicht auf Kleidung, Fahrzeugen, Schildern oder Werkzeug. Beschriftete Flächen neutral/unbeschriftet darstellen.';
+  const response = await fetch(OPENAI_IMAGES_API, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'gpt-image-2', prompt, size: '1536x1024', quality: 'high', n: 1 }),
+  });
+  if (!response.ok) throw new Error(`OpenAI ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  const data = await response.json();
+  const b64 = data.data?.[0]?.b64_json;
+  if (!b64) throw new Error('OpenAI: keine Bild-Daten in Response.');
+  return { buffer: Buffer.from(b64, 'base64'), prompt };
+}
+
 export function buildCreativePrompt({ job, kunde, motiv, format, mode = 'ki', hasLogo, person, spruch, stilvorlage, hatStilbeispiel = false, logoAufKleidung = false, logoModus = 'voll', strikt = false }) {
   // Strikt: eigenständiger Minimal-Motiv-Prompt (kein Job-Block, kein Hook, keine
   // Grafikflächen). Der Voll-Prompt würde die KI sonst zu gemalten Schriftzügen/

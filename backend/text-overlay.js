@@ -5,9 +5,9 @@
 // zusammenhängende Fläche im Ergebnis vorkommen.
 
 import sharp from 'sharp';
-import { FONT_FACE_CSS, FONT_STACK } from './fonts.js';
+import { FONT_FACE_CSS, FONT_STACK, ARCHIVO_TEXT_FACE_CSS } from './fonts.js';
 import { FORMAT_DIMS, SAFE, mergePositionen } from './text-bloecke.js';
-import { fotoDimAlpha, dimLayerHtml, topScrimHtml, bottomScrimHtml, pickInk as ciPickInk } from './creative-ci.js';
+import { fotoDimAlpha, dimLayerHtml, topScrimHtml, bottomScrimHtml, pickInk as ciPickInk, contrastRatio as eaContrast, pickInk as eaPickInk } from './creative-ci.js';
 
 export const TEXT_STILE = [
   { id: 'neon',    name: 'Neon-Glow',  beschreibung: 'Versalien mit weichem, mehrschichtigem Schein in Markenfarbe.' },
@@ -320,4 +320,231 @@ export function platziereHook({ format = 'quadrat', hook, stil = 'clean', deBox 
   // Keine freie Lage: geringste Überdeckung nehmen und melden.
   return ergebnis(best.p, best.p !== pos,
     'Hook überdeckt evtl. ein Gesicht — keine ganz freie Lage gefunden. Bitte über „Text anpassen" prüfen.');
+}
+
+/* ═══════════════ Modus „Eigene Anzeige“ (Foto + Typografie, keine KI-Szene) ═══════════════
+   Drei deterministische Vorlagen: foto_oben | nur_typo | kacheln, je 1:1 / 4:5 / 9:16.
+   Farben exakt aus dem CI (haupt + akzent), Überschrift Archivo Black, Text Archivo.
+   Story: Schutzzonen oben 250 px / unten 330 px bleiben frei von Text, Logo und Button.
+   freigabeFehlt → roter Banner „Freigabe fehlt“ quer über das Foto (nicht versendbar). */
+
+
+export const EIGENE_ANZEIGE_VORLAGEN = ['foto_oben', 'nur_typo', 'kacheln'];
+export const EA_SAFE = { story: { top: 250, bottom: 330 }, feed: { top: 56, bottom: 56 }, quadrat: { top: 48, bottom: 48 } };
+
+function eaRgb(hex) { const c = hexToRgb(hex); return c || { r: 0, g: 0, b: 0 }; }
+function eaHex({ r, g, b }) { const h = n => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0'); return `#${h(r)}${h(g)}${h(b)}`; }
+export function eaMix(a, b, t) { const x = eaRgb(a), y = eaRgb(b); return eaHex({ r: x.r + (y.r - x.r) * t, g: x.g + (y.g - x.g) * t, b: x.b + (y.b - x.b) * t }); }
+// Farbe so lange zur Zielfarbe ziehen, bis der Kontrast zum Grund reicht (Ton bleibt CI).
+function eaKontrastiere(farbe, grund, ziel, min = 3) {
+  let f = farbe;
+  for (let t = 0.1; t <= 1 && eaContrast(f, grund) < min; t += 0.1) f = eaMix(farbe, ziel, t);
+  return f;
+}
+function eaEsc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+// *Wort* → Akzentfarbe (Hervorhebung in der Überschrift); Zeilenumbrüche bleiben.
+function eaMarkup(s, akzent) {
+  return eaEsc(s).replace(/\*([^*]+)\*/g, `<span style="color:${akzent}">$1</span>`).replace(/\n/g, '<br>');
+}
+
+const EA_CHECK = (kreis, haken) => `<svg viewBox="0 0 24 24" width="1em" height="1em" style="flex:none;display:block"><circle cx="12" cy="12" r="12" fill="${kreis}"/><path d="M6.6 12.4l3.5 3.4 7.3-7.4" fill="none" stroke="${haken}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const EA_PIN = (farbe) => `<svg viewBox="0 0 24 24" width="0.95em" height="0.95em" style="flex:none;display:block"><path d="M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7zm0 9.5A2.5 2.5 0 1112 6.5a2.5 2.5 0 010 5z" fill="${farbe}"/></svg>`;
+
+function eaLogoPlakette(logoUri, hoehe) {
+  if (!logoUri) return '';
+  return `<div style="background:#fff;border-radius:${Math.round(hoehe * 0.22)}px;padding:${Math.round(hoehe * 0.2)}px ${Math.round(hoehe * 0.3)}px;box-shadow:0 4px 18px rgba(0,0,0,0.18);display:inline-flex;align-items:center;">
+    <img src="${logoUri}" style="height:${hoehe}px;max-width:${hoehe * 4.2}px;object-fit:contain;display:block"></div>`;
+}
+
+function eaFreigabeBanner(top) {
+  return `<div style="position:absolute;left:0;right:0;top:${top}px;z-index:20;background:#dc2626;color:#fff;font-family:${FONT_STACK.archivo};
+    font-size:40px;letter-spacing:0.04em;text-align:center;padding:16px 0;box-shadow:0 6px 24px rgba(0,0,0,0.35);">FREIGABE FEHLT · NICHT VERSENDEN</div>`;
+}
+
+function eaButton(text, bg, ink, fs) {
+  if (!String(text || '').trim()) return '';
+  return `<div style="display:inline-flex;align-items:center;gap:12px;background:${bg};color:${ink};font-family:${FONT_STACK.text};font-weight:600;
+    font-size:${fs}px;padding:${Math.round(fs * 0.7)}px ${Math.round(fs * 1.3)}px;border-radius:999px;">${eaEsc(text)}</div>`;
+}
+
+function eaFuss(text, farbe, fs) {
+  if (!String(text || '').trim()) return '';
+  return `<div style="display:flex;align-items:center;gap:10px;font-family:${FONT_STACK.text};font-weight:600;font-size:${fs}px;color:${farbe};">${EA_PIN(farbe)}<span>${eaEsc(text)}</span></div>`;
+}
+
+// Autofit für Eigene Anzeige: Überschrift schrumpft, bis sie in Breite UND Höhe passt;
+// danach (falls nötig) der ganze Textblock, bis er in seinen Rahmen passt.
+function eaAutofit() {
+  document.querySelectorAll('[data-ea-fit]').forEach(el => {
+    const maxH = parseFloat(el.getAttribute('data-maxh') || '0');
+    let size = parseFloat(getComputedStyle(el).fontSize) || 100; let g = 0;
+    const zuGross = () => el.scrollWidth > el.clientWidth + 1 || (maxH && el.scrollHeight > maxH);
+    while (size > 28 && g < 300 && zuGross()) { size -= 2; el.style.fontSize = size + 'px'; g++; }
+  });
+  // Lesbarkeit vor Vollständigkeit: Fließtext schrumpft höchstens auf 80 %, danach fallen
+  // optionale Zeilen weg (data-ea-drop, Reihenfolge = Wert), zuletzt wird die Überschrift kleiner.
+  document.querySelectorAll('[data-ea-box]').forEach(box => {
+    const voll = () => box.scrollHeight > box.clientHeight + 1;
+    let f = 1;
+    while (f > 0.8 && voll()) {
+      f -= 0.04;
+      box.querySelectorAll('[data-ea-scale]').forEach(el => { el.style.fontSize = Math.round(parseFloat(el.getAttribute('data-ea-scale')) * f) + 'px'; });
+    }
+    const drops = [...box.querySelectorAll('[data-ea-drop]')].sort((a, b) => a.getAttribute('data-ea-drop') - b.getAttribute('data-ea-drop'));
+    for (const el of drops) { if (!voll()) break; el.style.display = 'none'; }
+    const h = box.querySelector('[data-ea-fit]'); let g = 0;
+    while (h && voll() && g < 40) { const s2 = parseFloat(getComputedStyle(h).fontSize); if (s2 <= 52) break; h.style.fontSize = (s2 - 4) + 'px'; g++; }
+  });
+}
+
+function eaHtmlFotoOben({ dims, format, safe, m, farben, fotoUri, logoUri, freigabeFehlt }) {
+  const { haupt, akzent } = farben;
+  const ink = eaPickInk(haupt);
+  const akz = eaKontrastiere(akzent, haupt, ink, 3);
+  const isStory = format === 'story';
+  const fotoH = Math.round(dims.h * (isStory ? 0.5 : 0.55));
+  const padX = 64;
+  const unten = isStory ? safe.bottom : safe.bottom + 8;
+  const hFs = isStory ? 104 : format === 'feed' ? 96 : 84;
+  const benFs = isStory ? 34 : 28;
+  const hatButton = format !== 'quadrat' && m.button;
+  const logoTop = isStory ? Math.max(safe.top, 40) : fotoH - 110;
+  return `
+    <div style="position:absolute;left:0;top:0;width:100%;height:${fotoH}px;overflow:hidden;background:${haupt}">
+      ${fotoUri ? `<img src="${fotoUri}" style="width:100%;height:100%;object-fit:cover;object-position:center ${m.bild_fokus || 'center'};display:block">` : ''}
+    </div>
+    ${freigabeFehlt ? eaFreigabeBanner(Math.round(fotoH * 0.42)) : ''}
+    <div style="position:absolute;right:${padX - 24}px;top:${logoTop}px;z-index:5">${eaLogoPlakette(logoUri, isStory ? 78 : 64)}</div>
+    <div style="position:absolute;left:0;top:${fotoH}px;width:100%;bottom:0;background:${haupt}"></div>
+    <div data-ea-box style="position:absolute;left:${padX}px;right:${padX}px;top:${fotoH + 36}px;bottom:${unten + 32}px;display:flex;flex-direction:column;gap:${isStory ? 24 : 18}px;z-index:3;overflow:hidden">
+      ${m.kicker ? `<div data-ea-drop="2" data-ea-scale="${isStory ? 30 : 26}" style="font-family:${FONT_STACK.text};font-weight:600;font-size:${isStory ? 30 : 26}px;letter-spacing:0.08em;text-transform:uppercase;color:${akz}">${eaEsc(m.kicker)}</div>` : ''}
+      <div data-ea-fit data-maxh="${Math.round(hFs * 2.3)}" style="font-family:${FONT_STACK.archivo};font-size:${hFs}px;line-height:1.02;text-transform:uppercase;color:${ink};width:100%">${eaMarkup(m.ueberschrift, akz)}</div>
+      ${m.unterzeile ? `<div data-ea-drop="1" data-ea-scale="${benFs + 2}" style="font-family:${FONT_STACK.text};font-size:${benFs + 2}px;line-height:1.25;color:${ink};opacity:0.92">${eaEsc(m.unterzeile)}</div>` : ''}
+      <div style="display:flex;flex-wrap:wrap;gap:12px">
+        ${(m.benefits || []).filter(Boolean).slice(0, 3).map(b => `<div data-ea-scale="${benFs}" style="display:flex;align-items:center;gap:10px;border:2px solid ${eaMix(haupt, ink, 0.45)};border-radius:999px;padding:8px 18px 8px 10px;font-family:${FONT_STACK.text};font-weight:600;font-size:${benFs}px;color:${ink}">${EA_CHECK(akz, haupt)}<span>${eaEsc(b)}</span></div>`).join('')}
+      </div>
+      <div style="flex:1"></div>
+      ${hatButton ? `<div>${eaButton(m.button, akz, eaPickInk(akz), isStory ? 36 : 30)}</div>` : ''}
+      ${eaFuss(m.fusszeile, ink, isStory ? 28 : 24)}
+    </div>`;
+}
+
+function eaHtmlNurTypo({ dims, format, safe, m, farben, logoUri }) {
+  const { haupt, akzent } = farben;
+  const ink = eaPickInk(haupt);
+  const akz = eaKontrastiere(akzent, haupt, ink, 3);
+  const isStory = format === 'story';
+  const padX = 72;
+  const top = isStory ? safe.top : safe.top + 28;
+  const unten = isStory ? safe.bottom : safe.bottom + 16;
+  const hFs = isStory ? 190 : format === 'feed' ? 160 : 140;
+  const benFs = isStory ? 54 : format === 'feed' ? 46 : 40;
+  const hatButton = format !== 'quadrat' && m.button;
+  const dunkel = eaMix(haupt, '#000000', 0.25);
+  return `
+    <div style="position:absolute;inset:0;background:linear-gradient(160deg, ${dunkel} 0%, ${haupt} 55%, ${eaMix(haupt, '#ffffff', 0.08)} 100%)"></div>
+    <div data-ea-box style="position:absolute;left:${padX}px;right:${padX}px;top:${top}px;bottom:${unten}px;display:flex;flex-direction:column;gap:${isStory ? 34 : 26}px;z-index:3;overflow:hidden">
+      ${m.kicker ? `<div><div data-ea-scale="${isStory ? 30 : 26}" style="display:inline-block;background:${akz};color:${eaPickInk(akz)};font-family:${FONT_STACK.text};font-weight:600;font-size:${isStory ? 30 : 26}px;letter-spacing:0.06em;text-transform:uppercase;padding:8px 18px;border-radius:8px">${eaEsc(m.kicker)}</div></div>` : ''}
+      <div data-ea-fit data-maxh="${Math.round(hFs * 3.2)}" style="font-family:${FONT_STACK.archivo};font-size:${hFs}px;line-height:0.98;text-transform:uppercase;color:${ink};width:100%">${eaMarkup(m.ueberschrift, akz)}</div>
+      ${m.unterzeile ? `<div data-ea-drop="1" data-ea-scale="${benFs}" style="font-family:${FONT_STACK.text};font-size:${benFs}px;line-height:1.25;color:${ink};opacity:0.92">${eaEsc(m.unterzeile)}</div>` : ''}
+      <div style="display:flex;flex-direction:column;gap:${isStory ? 22 : 16}px">
+        ${(m.benefits || []).filter(Boolean).slice(0, 3).map(b => `<div data-ea-scale="${benFs}" style="display:flex;align-items:center;gap:18px;font-family:${FONT_STACK.text};font-weight:600;font-size:${benFs}px;color:${ink}">${EA_CHECK(akz, haupt)}<span>${eaEsc(b)}</span></div>`).join('')}
+      </div>
+      <div style="flex:1;min-height:12px"></div>
+      ${hatButton ? `<div>${eaButton(m.button, akz, eaPickInk(akz), isStory ? 38 : 32)}</div>` : ''}
+      <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:24px">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${m.firma ? `<div data-ea-scale="${isStory ? 34 : 28}" style="font-family:${FONT_STACK.archivo};font-size:${isStory ? 34 : 28}px;color:${ink};text-transform:uppercase">${eaEsc(m.firma)}</div>` : ''}
+          ${eaFuss(m.fusszeile, ink, isStory ? 28 : 24)}
+        </div>
+        ${eaLogoPlakette(logoUri, isStory ? 80 : 64)}
+      </div>
+    </div>`;
+}
+
+function eaHtmlKacheln({ dims, format, safe, m, farben, logoUri }) {
+  const { haupt, akzent } = farben;
+  const grund = eaMix(haupt, '#ffffff', 0.93);
+  const dunkel = eaContrast(haupt, grund) >= 4.5 ? haupt : eaMix(haupt, '#000000', 0.5);
+  const hervor = eaKontrastiere(akzent, grund, dunkel, 3);
+  const isStory = format === 'story';
+  const padX = 56;
+  const top = isStory ? safe.top : safe.top + 8;
+  const bandInk = eaPickInk(haupt);
+  const bandH = isStory ? 0 : (format === 'feed' ? 150 : 130);
+  const hFs = isStory ? 112 : format === 'feed' ? 96 : 84;
+  const kFs = isStory ? 40 : format === 'feed' ? 34 : 30;
+  const kacheln = (Array.isArray(m.kacheln) && m.kacheln.length ? m.kacheln : (m.benefits || []).map(b => ({ titel: b })))
+    .filter(k => k && String(k.titel || '').trim()).slice(0, 6);
+  const hatButton = format !== 'quadrat' && m.button;
+  const kachelHtml = kacheln.map(k => `<div style="background:#fff;border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,0.06);padding:${isStory ? 28 : 20}px ${isStory ? 24 : 18}px;display:flex;gap:14px;align-items:flex-start;min-height:0">
+      <div data-ea-scale="${kFs}" style="font-size:${kFs}px;margin-top:2px">${EA_CHECK(hervor, '#ffffff')}</div>
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:0">
+        <div data-ea-scale="${kFs}" style="font-family:${FONT_STACK.text};font-weight:600;font-size:${kFs}px;line-height:1.12;color:${dunkel}">${eaEsc(k.titel)}</div>
+        ${k.zusatz ? `<div data-ea-scale="${Math.round(kFs * 0.72)}" style="font-family:${FONT_STACK.text};font-size:${Math.round(kFs * 0.72)}px;line-height:1.2;color:${eaMix(dunkel, grund, 0.3)}">${eaEsc(k.zusatz)}</div>` : ''}
+      </div></div>`).join('');
+  const fussInk = isStory ? dunkel : bandInk;
+  const fussBlock = `
+      ${m.stelle ? `<div data-ea-scale="${isStory ? 40 : 34}" style="font-family:${FONT_STACK.archivo};font-size:${isStory ? 40 : 34}px;text-transform:uppercase;color:${fussInk};line-height:1.05">${eaEsc(m.stelle)}</div>` : ''}
+      ${eaFuss(m.fusszeile, fussInk, isStory ? 28 : 22)}`;
+  return `
+    <div style="position:absolute;inset:0;background:${grund}"></div>
+    <div data-ea-box style="position:absolute;left:${padX}px;right:${padX}px;top:${top}px;bottom:${(isStory ? safe.bottom : bandH) + (isStory ? 0 : 24)}px;display:flex;flex-direction:column;gap:${isStory ? 30 : 20}px;z-index:3;overflow:hidden">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:20px">
+        <div data-ea-scale="${isStory ? 28 : 24}" style="font-family:${FONT_STACK.text};font-weight:600;font-size:${isStory ? 28 : 24}px;letter-spacing:0.08em;text-transform:uppercase;color:${dunkel};padding-top:14px">${eaEsc(m.kicker || '')}</div>
+        ${eaLogoPlakette(logoUri, isStory ? 72 : 58)}
+      </div>
+      <div data-ea-fit data-maxh="${Math.round(hFs * 2.3)}" style="font-family:${FONT_STACK.archivo};font-size:${hFs}px;line-height:1.0;text-transform:uppercase;color:${dunkel};width:100%">${eaMarkup(m.ueberschrift, hervor)}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:1fr;gap:${isStory ? 18 : 14}px;min-height:0">${kachelHtml}</div>
+      <div style="flex:1"></div>
+      ${hatButton ? `<div>${eaButton(m.button, dunkel, eaPickInk(dunkel), isStory ? 36 : 30)}</div>` : ''}
+      ${isStory ? `<div style="display:flex;flex-direction:column;gap:8px">${fussBlock}</div>` : ''}
+    </div>
+    ${isStory ? '' : `<div style="position:absolute;left:0;right:0;bottom:0;height:${bandH}px;background:${haupt};padding:0 ${padX}px;display:flex;flex-direction:column;justify-content:center;gap:8px;z-index:3">${fussBlock}</div>`}`;
+}
+
+/**
+ * Rendert ein Motiv des Modus „Eigene Anzeige“ in EINEM Format.
+ * motiv: { ueberschrift, unterzeile?, benefits[3], kacheln?[6], fusszeile, button?, kicker?, stelle?, firma?, vorlage }
+ * farben: { haupt, akzent } (exakte Hex aus dem CI)
+ * @returns {Promise<Buffer>} PNG
+ */
+export async function renderEigeneAnzeige({ vorlage, format = 'quadrat', motiv, farben, fotoBuffer = null, logoUri = null, freigabeFehlt = false }) {
+  const dims = FORMAT_DIMS[format] || FORMAT_DIMS.quadrat;
+  const safe = EA_SAFE[format] || EA_SAFE.quadrat;
+  const v = EIGENE_ANZEIGE_VORLAGEN.includes(vorlage) ? vorlage : 'nur_typo';
+  let fotoUri = null;
+  if (v === 'foto_oben' && fotoBuffer) {
+    const f = await sharp(fotoBuffer).rotate().resize(dims.w, Math.round(dims.h * 0.6), { fit: 'cover', withoutEnlargement: false }).jpeg({ quality: 90 }).toBuffer();
+    fotoUri = `data:image/jpeg;base64,${f.toString('base64')}`;
+  }
+  const args = { dims, format, safe, m: motiv || {}, farben, fotoUri, logoUri, freigabeFehlt: !!freigabeFehlt && v === 'foto_oben' };
+  const inner = v === 'foto_oben' ? eaHtmlFotoOben(args) : v === 'kacheln' ? eaHtmlKacheln(args) : eaHtmlNurTypo(args);
+  // Banner auch bei Vorlagen ohne Foto, falls ein Foto ohne Freigabe gewählt wurde (Sicherheitsnetz).
+  const banner = freigabeFehlt && v !== 'foto_oben' ? eaFreigabeBanner(Math.round(dims.h * 0.42)) : '';
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>${FONT_FACE_CSS}${ARCHIVO_TEXT_FACE_CSS}*{margin:0;padding:0;box-sizing:border-box;}</style></head>
+  <body style="width:${dims.w}px;height:${dims.h}px;position:relative;overflow:hidden;background:#fff">${inner}${banner}</body></html>`;
+
+  const puppeteer = (await import('puppeteer')).default;
+  for (let versuch = 1; ; versuch++) {
+    const browser = await puppeteer.launch({
+      headless: true,
+      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+    });
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: dims.w, height: dims.h, deviceScaleFactor: 1 });
+      await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
+      await page.evaluate(() => document.fonts && document.fonts.ready);
+      await page.evaluate(eaAutofit);
+      const png = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: dims.w, height: dims.h } });
+      return Buffer.from(png);
+    } catch (err) {
+      if (versuch >= 2 || !/timeout/i.test(err.message || '')) throw err;
+      console.warn(`[eigene-anzeige] Render-Timeout (Versuch ${versuch}) — neuer Versuch.`);
+    } finally {
+      await browser.close().catch(() => {});
+    }
+  }
 }

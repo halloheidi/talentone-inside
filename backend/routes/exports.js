@@ -1,3 +1,4 @@
+import { versandGesperrt } from '../eigene-anzeige.js';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { supabase } from '../supabase.js';
@@ -85,8 +86,8 @@ router.get('/jobs/:id/export', async (req, res) => {
 router.post('/jobs/:id/export/zip', async (req, res) => {
   try {
     const { job, kunde, creatives } = await loadFullJob(req.params.id);
-    const selected = filterByIds(creatives, req.body?.creative_ids);
-    if (selected.length === 0) return res.status(400).json({ error: 'Keine Creatives ausgewählt.' });
+    const selected = filterByIds(creatives, req.body?.creative_ids).filter(c => !versandGesperrt(c));
+    if (selected.length === 0) return res.status(400).json({ error: 'Keine versendbaren Creatives ausgewählt (ohne Foto-Freigabe gesperrt).' });
     await streamCreativesZip(res, { job, kunde, creatives: selected });
   } catch (err) {
     console.error('[export/zip]', err.message);
@@ -162,7 +163,7 @@ router.post('/jobs/:id/export/email', async (req, res) => {
   try {
     const { job, kunde, creatives, adcopies, funnel } = await loadFullJob(req.params.id);
     const baseUrl = getPublicBaseUrl(kunde?.agentur);
-    const selCreatives = filterByIdsStrict(creatives, creative_ids);
+    const selCreatives = filterByIdsStrict(creatives, creative_ids).filter(c => !versandGesperrt(c));
     const selAdcopies = filterByIdsStrict(adcopies, adcopy_ids);
     const funnelUrl = !include_funnel || !funnel?.id ? null
       : (funnel.extern && funnel.extern_url) ? funnel.extern_url
@@ -403,7 +404,7 @@ async function bereiteEntwurfInputs(jobId, body) {
   } catch (e) { console.warn('[entwurf-vorschau avv]', e.message); }
   return {
     job, kunde,
-    selCreatives: filterByIdsStrict(creatives, creative_ids),
+    selCreatives: filterByIdsStrict(creatives, creative_ids).filter(c => !versandGesperrt(c)),
     selAdcopies: filterByIdsStrict(adcopies, adcopy_ids),
     funnelUrl, sheetUrl, reviewUrl, avvUrl,
     finalBetreff, anschreiben: anschreiben || null,
@@ -460,7 +461,7 @@ router.post('/jobs/:id/export/kampagne-update', async (req, res) => {
   try {
     const { job, kunde, creatives, adcopies, funnel } = await loadFullJob(req.params.id);
     const baseUrl = getPublicBaseUrl(kunde?.agentur);
-    const selCreatives = filterByIdsStrict(creatives, creative_ids);
+    const selCreatives = filterByIdsStrict(creatives, creative_ids).filter(c => !versandGesperrt(c));
     const selAdcopies = filterByIdsStrict(adcopies, adcopy_ids);
     const funnelUrl = !include_funnel || !funnel?.id ? null
       : (funnel.extern && funnel.extern_url) ? funnel.extern_url
