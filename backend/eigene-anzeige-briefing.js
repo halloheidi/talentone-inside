@@ -8,7 +8,7 @@ export function briefingSystemPrompt({ kunde, stelle, ort, anrede }) {
 Die Ausgangslage (Stelleninfos, Kampagnenzahlen, laufende Creatives, Fotos mit Auflösung und Freigaben) bekommst du als Kontext. Nur belegte Fakten verwenden, nichts erfinden.
 
 ## Schritt 2: Vier Motive mit je einer klaren Botschaft
-Je Motiv **ein** Wechselgrund, als Überschrift in maximal 6 Wörtern, aus Sicht des Bewerbers. Beispiel Klimapartner (Mechatroniker Kältetechnik):
+Je Motiv **ein** Wechselgrund, als Überschrift in maximal 6 Wörtern, aus Sicht des Bewerbers. Beispiel Musterkunde (Mechatroniker Kältetechnik):
 
 | # | Idee | Überschrift | Bild |
 |---|------|-------------|------|
