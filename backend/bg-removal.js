@@ -1,46 +1,65 @@
-// Serverseitige Hintergrund-Entfernung (Personen-Freisteller) für die
-// deterministischen Layout-Vorlagen. Primär über die remove.bg-API (echtes
-// Matting — die Person bleibt pixelgleich, keine KI-Neuerfindung). Ohne
-// API-Key liefert das Modul { ok:false, reason:'no_key' } und die Vorlage
-// fällt sauber auf das abgedunkelte Vollbild-Layout zurück.
+// Serverseitige Hintergrund-Entfernung (Personen-Freisteller) für Layout-Vorlagen
+// und „Eigene Anzeige → Kundenfoto verbessert“.
 //
-// Ergebnisse werden pro Referenzbild in talentone_freisteller gecacht, damit
-// nicht bei jeder Vorschau erneut ein (kostenpflichtiger) Call ausgelöst wird.
+// Primär: rembg (Open Source) lokal im Backend-Container, kein Key, keine Kosten.
+//   Python-Runner backend/rembg/freistellen.py, Modell im Image gecacht (U2NET_HOME).
+//   Es entsteht nur eine Maske; die Bildpixel (Gesichter) bleiben unverändert.
+// Rein lokal: kein externer Dienst, kein Fallback. Fotos verlassen den Server nicht.
+// remove.bg ist seit 01.12.2026 abgeschaltet und entfällt.
+//
+// Ergebnisse werden pro Referenzbild in talentone_freisteller gecacht.
 
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import { supabase } from './supabase.js';
 import { uploadBuffer, fetchAsBuffer } from './storage.js';
 import { STORAGE_BUCKET } from './imagegen.js';
 
-const REMOVE_BG_API = 'https://api.remove.bg/v1.0/removebg';
+const RUNNER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'rembg', 'freistellen.py');
+export const REMBG_MODELL = process.env.REMBG_MODEL || 'isnet-general-use';
+const REMBG_TIMEOUT_MS = 180_000;
 
-export function freistellerVerfuegbar() {
-  return !!process.env.REMOVE_BG_API_KEY;
+function rembgVerfuegbar() {
+  return existsSync(RUNNER) && !!process.env.U2NET_HOME;
 }
 
-// Rohe Hintergrund-Entfernung eines Buffers. Gibt { ok, buffer } oder { ok:false, reason }.
-export async function removePersonBackground(imageBuffer) {
-  const key = process.env.REMOVE_BG_API_KEY;
-  if (!key) return { ok: false, reason: 'no_key' };
-  try {
-    const form = new FormData();
-    form.append('image_file', new Blob([imageBuffer]), 'foto.png');
-    form.append('size', 'auto');
-    form.append('type', 'person');
-    form.append('format', 'png');
-    const resp = await fetch(REMOVE_BG_API, {
-      method: 'POST',
-      headers: { 'X-Api-Key': key },
-      body: form,
+export function freistellerVerfuegbar() {
+  return rembgVerfuegbar();
+}
+
+// Ein Lauf zur Zeit: der VPS hat 1 CPU / 3 GB, das Modell braucht ~0,5–1 GB.
+let kette = Promise.resolve();
+function seriell(fn) {
+  const p = kette.then(fn, fn);
+  kette = p.catch(() => {});
+  return p;
+}
+
+export function rembgFreistellen(imageBuffer, modell = REMBG_MODELL) {
+  return seriell(() => new Promise((resolve) => {
+    const proc = spawn('python3', [RUNNER, modell], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const out = []; let err = '';
+    const timer = setTimeout(() => { proc.kill('SIGKILL'); }, REMBG_TIMEOUT_MS);
+    proc.stdout.on('data', d => out.push(d));
+    proc.stderr.on('data', d => { err += d.toString(); });
+    proc.on('error', e => { clearTimeout(timer); resolve({ ok: false, reason: `rembg: ${e.message}` }); });
+    proc.on('close', code => {
+      clearTimeout(timer);
+      const buf = Buffer.concat(out);
+      if (code === 0 && buf.length > 100) resolve({ ok: true, buffer: buf, quelle: 'rembg' });
+      else resolve({ ok: false, reason: `rembg exit ${code}: ${err.trim().split('\n').pop()?.slice(0, 180) || 'kein Ergebnis'}` });
     });
-    if (!resp.ok) {
-      const body = await resp.text();
-      return { ok: false, reason: `remove.bg ${resp.status}: ${body.slice(0, 180)}` };
-    }
-    const buf = Buffer.from(await resp.arrayBuffer());
-    return { ok: true, buffer: buf };
-  } catch (err) {
-    return { ok: false, reason: err.message };
-  }
+    proc.stdin.on('error', () => {});
+    proc.stdin.end(imageBuffer);
+  }));
+}
+
+// Rohe Hintergrund-Entfernung. Gibt { ok, buffer, quelle } oder { ok:false, reason }.
+export async function removePersonBackground(imageBuffer) {
+  if (!rembgVerfuegbar()) return { ok: false, reason: 'kein_freisteller' };
+  return rembgFreistellen(imageBuffer);
 }
 
 /**
@@ -54,20 +73,16 @@ export async function getOrCreateFreisteller(referenzbild) {
   const bildUrl = referenzbild?.bild_url;
   if (!refId || !bildUrl) return { ok: false, reason: 'kein Referenzbild' };
 
-  // Cache-Treffer?
   const { data: cached } = await supabase.from('talentone_freisteller')
     .select('*').eq('referenzbild_id', refId).maybeSingle();
-  if (cached) {
-    if (cached.ok && cached.cutout_url) {
-      try {
-        const { buffer } = await fetchAsBuffer(cached.cutout_url);
-        return { ok: true, cutoutUrl: cached.cutout_url, buffer };
-      } catch { /* Cache-URL kaputt → neu erzeugen */ }
-    } else if (!cached.ok && cached.reason === 'no_key' && !freistellerVerfuegbar()) {
-      return { ok: false, reason: 'no_key' };
-    }
-    // andere Fehlgründe: erneut versuchen (Key könnte inzwischen gesetzt sein)
+  if (cached?.ok && cached.cutout_url) {
+    try {
+      const { buffer } = await fetchAsBuffer(cached.cutout_url);
+      return { ok: true, cutoutUrl: cached.cutout_url, buffer };
+    } catch { /* Cache-URL kaputt → neu erzeugen */ }
   }
+  if (!rembgVerfuegbar()) return { ok: false, reason: 'kein_freisteller' };
+  // Fehlversuche (z. B. alte remove.bg-'no_key'-Zeilen) werden neu versucht.
 
   const { buffer: original } = await fetchAsBuffer(bildUrl);
   const res = await removePersonBackground(original);
@@ -78,9 +93,9 @@ export async function getOrCreateFreisteller(referenzbild) {
     return { ok: false, reason: res.reason };
   }
 
-  const path = `freisteller/${referenzbild.kunde_id || 'k'}/${refId}.png`;
+  const pfad = `freisteller/${referenzbild.kunde_id || 'k'}/${refId}.png`;
   const cutoutUrl = await uploadBuffer({
-    bucket: STORAGE_BUCKET, path, buffer: res.buffer, contentType: 'image/png',
+    bucket: STORAGE_BUCKET, path: pfad, buffer: res.buffer, contentType: 'image/png',
   });
   await supabase.from('talentone_freisteller')
     .upsert({ referenzbild_id: refId, ok: true, cutout_url: cutoutUrl, reason: null });

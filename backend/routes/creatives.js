@@ -620,7 +620,7 @@ router.post('/generate', async (req, res) => {
 
 /* ═══════════════ Deterministische Layout-Vorlagen (A/B) ═══════════════
    Baut feste Kompositionen exakt nach (Puppeteer-Render, keine KI-Freiheit).
-   Inhalte ausschließlich aus gewählten Daten. Freisteller via remove.bg mit
+   Inhalte ausschließlich aus gewählten Daten. Freisteller via rembg (lokal) mit
    sauberem Fallback aufs abgedunkelte Vollbild-Layout. */
 
 function bufferToDataUri(buffer, hintMime) {

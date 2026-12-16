@@ -330,8 +330,8 @@ function eigeneUrl(u) {
 /**
  * Bildquelle b) „Kundenfoto verbessert“ — rein lokal, Personen bleiben pixelgleich
  * (kein generatives Modell): Hochskalieren (Lanczos), leichtes Entrauschen + Nachschärfen,
- * Lichtkorrektur (Tonwert-Normalisierung). Optional Freistellen: Person per remove.bg
- * (echtes Matting) vor den weichgezeichneten Original-Hintergrund setzen.
+ * Lichtkorrektur (Tonwert-Normalisierung). Optional Freistellen: Person per rembg
+ * (lokal, nur Maske, Pixel unverändert) vor den weichgezeichneten Original-Hintergrund setzen.
  * Das Original in der Akte bleibt unverändert; das Ergebnis liegt unter eigene-anzeige/.
  */
 export async function verbessereFoto({ foto, jobId, freistellen = true }) {
@@ -352,8 +352,7 @@ export async function verbessereFoto({ foto, jobId, freistellen = true }) {
   let freigestellt = false; let hinweis = null;
   if (freistellen) {
     if (foto.hat_person === false) hinweis = 'Freistellen übersprungen: Foto ohne Personen.';
-    else if (!foto.ki_erlaubt) hinweis = 'Freistellen übersprungen: externe Verarbeitung für dieses Foto nicht erlaubt.';
-    else if (!freistellerVerfuegbar()) hinweis = 'Freistellen nicht verfügbar (remove.bg-Schlüssel fehlt).';
+    else if (!freistellerVerfuegbar()) hinweis = 'Freistellen nicht verfügbar (rembg im Container fehlt).';
     else {
       const f = await getOrCreateFreisteller({ id: foto.id, bild_url: foto.bild_url, kunde_id: foto.kunde_id });
       if (!f.ok) hinweis = `Freistellen fehlgeschlagen: ${f.reason}`;

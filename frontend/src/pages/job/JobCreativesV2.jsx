@@ -396,7 +396,7 @@ export default function JobCreativesV2() {
           </div>
           {(gestaltung === 'layout_a' || gestaltung === 'layout_b') && vorlagenInfo.freisteller_verfuegbar && (
             <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: 10 }}>
-              <input type="checkbox" checked={freisteller} onChange={e => setFreisteller(e.target.checked)} /> Person freistellen (remove.bg)
+              <input type="checkbox" checked={freisteller} onChange={e => setFreisteller(e.target.checked)} /> Person freistellen
             </label>
           )}
           <div style={{ marginBottom: 12 }}>

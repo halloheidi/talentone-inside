@@ -19,7 +19,19 @@ RUN apk add --no-cache \
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
 
+# Freisteller (rembg, Open Source, lokal, kein Key). Alpine liefert onnxruntime/numpy/
+# opencv/scipy als Pakete; rembg selbst ohne Abhängigkeiten per pip, pymatting/skimage
+# ersetzt backend/rembg/shim (Alpha-Matting aus). Modelle werden ins Image gebacken.
+RUN apk add --no-cache py3-onnxruntime py3-numpy py3-opencv py3-scipy py3-pooch py3-tqdm py3-jsonschema py3-pip \
+  && pip install --no-cache-dir --no-deps --break-system-packages rembg==2.0.93 \
+  && apk del py3-pip && rm -rf /var/cache/apk/* /root/.cache
+ENV U2NET_HOME=/opt/rembg-models \
+    OMP_NUM_THREADS=1
+
 WORKDIR /app
+
+COPY rembg/ ./rembg/
+RUN python3 rembg/freistellen.py --download isnet-general-use
 
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
