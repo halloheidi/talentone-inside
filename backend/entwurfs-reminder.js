@@ -3,6 +3,7 @@
 // Review, gesteuert ueber talentone_reviews.reminder_intern_gesendet_at.
 
 import { supabase } from './supabase.js';
+import { sollStarten } from './zeitplan.js';
 import { sendTeamAlertMail } from './mail.js';
 
 let running = false;
@@ -136,10 +137,8 @@ export function getEntwurfsReminderStatus() {
 export function startEntwurfsReminderScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS  = 210 * 1000;
-  const check = () => {
-    const now = new Date();
-    const berlinHour = Number(now.toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
-    if (berlinHour !== 9) return;
+  const check = async () => {
+    if (!(await sollStarten('update_erinnerung'))) return;
     runEntwurfsReminderRound().catch(err => console.error('[entwurfs-reminder]', err.message));
   };
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);

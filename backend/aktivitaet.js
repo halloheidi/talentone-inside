@@ -8,8 +8,9 @@
 
 import { supabase } from './supabase.js';
 import { getAnnahme } from './avv.js';
+import { TYP_TESTMAIL } from './versand-intern.js';
 
-function versandEvent(v) {
+export function versandEvent(v) {
   const typ = v.typ || 'entwurf';
   let icon = '📤';
   let titel = 'Versand an Kunden';
@@ -17,6 +18,11 @@ function versandEvent(v) {
   if ((m = /^entwurf_runde_(\d+)$/.exec(typ)))       { icon = '📤'; titel = `Entwürfe verschickt (Runde ${m[1]})`; }
   else if ((m = /^entwurf_resend_(\d+)$/.exec(typ)))  { icon = '↩️'; titel = `Entwürfe erneut verschickt (Runde ${m[1]})`; }
   else if ((m = /^update_runde_(\d+)$/.exec(typ)))    { icon = '📬'; titel = `Kampagnen-Update verschickt (Update ${m[1]})`; }
+  else if ((m = /^update_resend_(\d+)$/.exec(typ)))   { icon = '↩️'; titel = `Kampagnen-Update erneut verschickt (Update ${m[1]})`; }
+  else if (typ === TYP_TESTMAIL)                     { icon = '🧪'; titel = 'Testmail intern'; }
+  else if (typ === 'creative_auftrag')               { icon = '🎨'; titel = 'Creative-Auftrag intern verschickt'; }
+  else if (typ === 'avv_anfrage')                    { icon = '📄'; titel = 'AVV-Anfrage an Kunden'; }
+  else if (typ === 'kriterien_anfrage')              { icon = '📋'; titel = 'Prüf-Kriterien beim Kunden angefragt'; }
   else if (typ === 'entwurf_reminder')               { icon = '⏰'; titel = 'Reminder an Kunden'; }
   else if (typ === 'daten_pruefung')                 { icon = '📋'; titel = 'Daten-Prüfung an Kunden geschickt'; }
   else if (typ === 'anfrage')                        { icon = '📸'; titel = 'Foto-/Logo-Anfrage an Kunden'; }
@@ -25,7 +31,7 @@ function versandEvent(v) {
   else if (typ === 'kampagne_live')                  { icon = '🚀'; titel = 'Kampagne-Live gemeldet'; }
   else if (typ === 'kampagne_pause')                 { icon = '⏸️'; titel = 'Kampagne pausiert (Kunde informiert)'; }
   else if (typ === 'termin_einladung')               { icon = '📅'; titel = 'Termin-Einladung verschickt'; }
-  else                                               { icon = '📤'; titel = 'Entwürfe verschickt'; }
+  else if (typ === 'entwurf')                        { icon = '📤'; titel = 'Entwürfe verschickt'; }
   return {
     id: `versand_${v.id}`,
     kind: 'versand',

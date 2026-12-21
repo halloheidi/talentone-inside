@@ -5,6 +5,7 @@
 // - Wenn nichts los ist: Mail wird uebersprungen (kein Spam)
 
 import { supabase } from './supabase.js';
+import { sollStarten } from './zeitplan.js';
 import { getNotificationRecipients } from './mail.js';
 import { metaMetrikenBatch, garantieStatus } from './meta-metriken.js';
 import { pixelWaechter, pixelOhneBewerbungWaechter } from './meta-tracking.js';
@@ -489,10 +490,8 @@ export function getDailyBewerbungsReportStatus() {
 export function startDailyBewerbungsReportScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS  = 260 * 1000;
-  const check = () => {
-    const now = new Date();
-    const berlinHour = Number(now.toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
-    if (berlinHour !== 7) return;
+  const check = async () => {
+    if (!(await sollStarten('tagesbericht'))) return;
     runDailyBewerbungsReport().catch(err => console.error('[daily-bewerbungs-report]', err.message));
   };
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);

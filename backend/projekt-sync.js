@@ -65,9 +65,11 @@ export async function computeAutoChecklist(kundeId) {
     out.url_connected = true;
   }
 
-  // Entwürfe-Mail an Kunde
+  // Entwürfe-Mail an Kunde (nur echter Entwurfs-/Update-Versand — Testmails,
+  // Creative-Aufträge und Foto-Anfragen haken den Punkt nicht ab)
   const { count: versandCount } = await supabase
-    .from('talentone_versand').select('id', { count: 'exact', head: true }).in('job_id', jobIds);
+    .from('talentone_versand').select('id', { count: 'exact', head: true }).in('job_id', jobIds)
+    .or('typ.like.entwurf%,typ.like.update%');
   if (versandCount && versandCount > 0) out.entwuerfe_verschickt = true;
 
   // Review freigegeben

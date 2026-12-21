@@ -9,6 +9,7 @@
 // (Leerzeichen in .env-Werten crashen sonst / verfälschen den Header).
 
 import { supabase } from './supabase.js';
+import { sollStarten } from './zeitplan.js';
 import { getNotificationRecipients } from './mail.js';
 import { laufphasenAktualisieren } from './meta-laufphasen.js';
 
@@ -770,8 +771,7 @@ export function startMetaSyncScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS = 340 * 1000;
   const check = async () => {
-    const berlinHour = Number(new Date().toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
-    if (berlinHour !== 5) return;
+    if (!(await sollStarten('meta_sync'))) return;
     if (!(await getMetaToken())) return; // dormant
     const backfill = await braucheBackfill();
     syncMetaKampagnen({ backfill }).catch(err => console.error('[meta-sync]', err.message));

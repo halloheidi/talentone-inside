@@ -316,7 +316,7 @@ export default function JobExport() {
     setLeakWarnung(null);
     try {
       const endpoint = mailForm.mailKontext === 'update' ? 'kampagne-update' : 'email';
-      await api(`/jobs/${job.id}/export/${endpoint}`, {
+      const antwort = await api(`/jobs/${job.id}/export/${endpoint}`, {
         method: 'POST',
         body: {
           to: mailForm.to,
@@ -332,7 +332,8 @@ export default function JobExport() {
         },
       });
       setMailErr(false);
-      setMailMsg(mailForm.mailKontext === 'update' ? 'Kampagnen-Update verschickt!' : 'Mail verschickt!');
+      setMailMsg(antwort?.testmail ? 'Testmail intern verschickt (zählt nicht als Kundenversand).'
+        : mailForm.mailKontext === 'update' ? 'Kampagnen-Update verschickt!' : 'Mail verschickt!');
       // Historie + Review + Aktivitäts-Timeline nachladen
       api(`/jobs/${job.id}/export/versand`).then(v => setVersand(v.versand || [])).catch(() => {});
       api(`/jobs/${job.id}/export/review`).then(r => { setReview(r.review); setRunden(r.runden || []); }).catch(() => {});
@@ -386,6 +387,7 @@ export default function JobExport() {
     try {
       const res = await api(`/jobs/${job.id}/export/email/testmail`, { method: 'POST', body: { ...mailVorschauBody(), to } });
       setMailErr(false); setMailMsg(`Testmail an ${res.to} verschickt — Entwurfs-Status unverändert.`);
+      api(`/jobs/${job.id}/aktivitaet`).then(r => setAktivitaet(r.events || [])).catch(() => {});
     } catch (err) {
       setMailErr(true); setMailMsg(`Testmail fehlgeschlagen: ${err.body?.error || err.message || 'Unbekannter Fehler.'}`);
     } finally { setMailBusy(false); }

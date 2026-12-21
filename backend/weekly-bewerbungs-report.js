@@ -5,6 +5,7 @@
 // Wird SEPARAT vom weekly-close-summary (08:00 Berlin) verschickt.
 
 import { supabase } from './supabase.js';
+import { sollStarten } from './zeitplan.js';
 import { getNotificationRecipients } from './mail.js';
 
 const RESEND_API = 'https://api.resend.com/emails';
@@ -216,18 +217,8 @@ export function getWeeklyBewerbungsReportStatus() {
 export function startWeeklyBewerbungsReportScheduler() {
   const CHECK_MS = 15 * 60 * 1000;   // alle 15 Min pruefen — sonst verpasst
   const INIT_MS  = 280 * 1000;
-  let letzterLaufTag = null;
-  const check = () => {
-    const now = new Date();
-    const berlinWeekday = now.toLocaleString('en-US', { weekday: 'short', timeZone: 'Europe/Berlin' });
-    if (berlinWeekday !== 'Mon') return;
-    const berlinHour = Number(now.toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
-    const berlinMin  = Number(now.toLocaleString('de-DE', { minute: '2-digit', timeZone: 'Europe/Berlin' }));
-    // Fenster 07:30–07:45 Berlin, ein Lauf pro Tag
-    if (berlinHour !== 7 || berlinMin < 30) return;
-    const heute = now.toISOString().slice(0, 10);
-    if (letzterLaufTag === heute) return;
-    letzterLaufTag = heute;
+  const check = async () => {
+    if (!(await sollStarten('wochenbericht'))) return;
     runWeeklyBewerbungsReport().catch(err => console.error('[weekly-bewerbungs-report]', err.message));
   };
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);

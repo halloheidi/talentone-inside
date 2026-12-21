@@ -14,6 +14,7 @@ import { getPublicBaseUrl, getBranding } from '../branding.js';
 import { normalizeResendMode, resolveVersandVariante } from '../versand-variante.js';
 import { t, stripLeadingGreeting } from '../anrede.js';
 import { buildAktivitaet } from '../aktivitaet.js';
+import { TYP_TESTMAIL, istInternerVersand } from '../versand-intern.js';
 
 const router = Router();
 
@@ -162,6 +163,11 @@ router.post('/jobs/:id/export/email', async (req, res) => {
 
   try {
     const { job, kunde, creatives, adcopies, funnel } = await loadFullJob(req.params.id);
+    // Nur interne Empfänger oder Testkunde → Testmail: keine Review-Runde, kein Status.
+    if (istInternerVersand(to, kunde)) {
+      await sendeTestmail(req, to.trim(), { ...req.body, mailKontext: 'entwurf' });
+      return res.json({ ok: true, testmail: true });
+    }
     const baseUrl = getPublicBaseUrl(kunde?.agentur);
     const selCreatives = filterByIdsStrict(creatives, creative_ids).filter(c => !versandGesperrt(c));
     const selAdcopies = filterByIdsStrict(adcopies, adcopy_ids);
@@ -427,22 +433,39 @@ router.post('/jobs/:id/export/email/vorschau', async (req, res) => {
   } catch (err) { console.error('[export/email/vorschau]', err.message); res.status(500).json({ error: err.message }); }
 });
 
-/* POST /api/jobs/:id/export/email/testmail — schickt die fertige Mail an den EINGELOGGTEN
-   Nutzer (req.user.email), ohne Review-Status/Versandhistorie/Projekt-Status zu ändern.
-   Kein interner BCC (kein Team-Spam bei Tests). */
+/* Verschickt die fertige Mail als Test ([TEST]-Betreff, kein interner BCC). Ändert weder
+   Review noch Projekt-Status und schreibt keine Close-Notiz. Interner Versand steht als
+   „Testmail intern" im Verlauf. */
+async function sendeTestmail(req, to, body) {
+  const p = await bereiteEntwurfInputs(req.params.id, body);
+  const betreff = `[TEST] ${p.finalBetreff}`;
+  await sendEntwurfsMail({
+    to, betreff, anschreiben: p.anschreiben,
+    job: p.job, kunde: p.kunde, creatives: p.selCreatives, adcopies: p.selAdcopies,
+    funnelUrl: p.funnelUrl, sheetUrl: p.sheetUrl, reviewUrl: p.reviewUrl, avvUrl: p.avvUrl,
+    variant: p.variant, internBcc: false,
+  });
+  if (!istInternerVersand(to, p.kunde)) return;
+  const { error } = await supabase.from('talentone_versand').insert({
+    job_id: p.job.id, empfaenger: to, betreff,
+    gesendet_von: req.user?.email || null, typ: TYP_TESTMAIL,
+    inhalte: {
+      creative_ids: p.selCreatives.map(c => c.id), adcopy_ids: p.selAdcopies.map(a => a.id),
+      kontext: p.variant,
+    },
+  });
+  if (error) console.warn('[testmail] Historie-Insert:', error.message);
+}
+
+/* POST /api/jobs/:id/export/email/testmail — Testmail an eine frei wählbare Adresse
+   (Vorgabe: eingeloggter Nutzer). */
 router.post('/jobs/:id/export/email/testmail', async (req, res) => {
   // Empfänger frei wählbar (Frontend füllt mit der Adresse des eingeloggten Nutzers vor);
   // Fallback auf req.user.email.
   const to = (req.body?.to || req.user?.email || '').trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return res.status(400).json({ error: 'Bitte eine gültige Empfänger-Adresse angeben.' });
   try {
-    const p = await bereiteEntwurfInputs(req.params.id, req.body);
-    await sendEntwurfsMail({
-      to, betreff: `[TEST] ${p.finalBetreff}`, anschreiben: p.anschreiben,
-      job: p.job, kunde: p.kunde, creatives: p.selCreatives, adcopies: p.selAdcopies,
-      funnelUrl: p.funnelUrl, sheetUrl: p.sheetUrl, reviewUrl: p.reviewUrl, avvUrl: p.avvUrl,
-      variant: p.variant, internBcc: false,
-    });
+    await sendeTestmail(req, to, req.body);
     res.json({ ok: true, to });
   } catch (err) { console.error('[export/email/testmail]', err.message); res.status(503).json({ error: err.message }); }
 });
@@ -460,6 +483,10 @@ router.post('/jobs/:id/export/kampagne-update', async (req, res) => {
 
   try {
     const { job, kunde, creatives, adcopies, funnel } = await loadFullJob(req.params.id);
+    if (istInternerVersand(to, kunde)) {
+      await sendeTestmail(req, to.trim(), { ...req.body, mailKontext: 'update' });
+      return res.json({ ok: true, testmail: true });
+    }
     const baseUrl = getPublicBaseUrl(kunde?.agentur);
     const selCreatives = filterByIdsStrict(creatives, creative_ids).filter(c => !versandGesperrt(c));
     const selAdcopies = filterByIdsStrict(adcopies, adcopy_ids);
@@ -841,9 +868,11 @@ router.post('/jobs/:id/export/entwurf-reminder', async (req, res) => {
     const recipient = (to || kunde?.email || '').trim();
     if (!recipient) return res.status(400).json({ error: 'Kunden-E-Mail fehlt.' });
 
+    // Interner Empfänger/Testkunde: Testmail, zählt im Wächter nicht als Kunden-Erinnerung.
+    const intern = istInternerVersand(recipient, kunde);
     // Review-Token sicherstellen (fuer den Freigabe-Button)
-    const token = await ensureReviewToken(job.id, job.review_token);
-    const reviewUrl = `${getPublicBaseUrl(kunde?.agentur)}/review/${token}`;
+    const token = intern ? job.review_token : await ensureReviewToken(job.id, job.review_token);
+    const reviewUrl = `${getPublicBaseUrl(kunde?.agentur)}/${token ? `review/${token}` : 'review-test'}`;
 
     await sendEntwurfReminder({
       kunde,
@@ -860,12 +889,12 @@ router.post('/jobs/:id/export/entwurf-reminder', async (req, res) => {
       empfaenger: recipient,
       betreff: 'Kurze Erinnerung: deine Entwürfe warten auf Freigabe',
       gesendet_von: req.user?.email || null,
-      typ: 'entwurf_reminder',
+      typ: intern ? TYP_TESTMAIL : 'entwurf_reminder',
       inhalte: { customText: customText || null, review_url: reviewUrl },
     });
 
     // Close-Note (best-effort)
-    notifyKunde(kunde, `🔔 Entwurfs-Reminder an Kunden gesendet am ${new Date().toLocaleDateString('de-DE')}`)
+    if (!intern) notifyKunde(kunde, `🔔 Entwurfs-Reminder an Kunden gesendet am ${new Date().toLocaleDateString('de-DE')}`)
       .catch(err => console.warn('[entwurf-reminder close-note]', err.message));
 
     res.json({ ok: true });

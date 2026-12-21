@@ -7,10 +7,12 @@
 //   - einmal täglich Mails: Warnung / Eskalation an die Empfänger, Stufe b
 //     zusätzlich eine Erinnerung an den Kunden. Je Stelle+Stufe+Anlass höchstens
 //     einmal (talentone_liegenbleiber_meldungen). Keine Mails am Wochenende.
+//     Kunden-Erinnerungen ruhen zusätzlich vom 23.12. bis 06.01. (Feiertagssperre).
 //   - Pause je Stelle („Warten auf Kunde bis <Datum>"): bis einschließlich Datum
 //     still, danach zählen nur Werktage NACH dem Pausenende.
 
 import { supabase } from './supabase.js';
+import { berlinZeit, feiertagssperre } from './zeitplan.js';
 import {
   STUFEN, STATUS_VORBEREITUNG, LIVE_FENSTER_TAGE, CHECKLISTE_KRITISCH,
   EMPFAENGER_SETTING, EMPFAENGER_DEFAULT, BETREFF_ESKALATION_PREFIX,
@@ -419,6 +421,7 @@ export async function runLiegenbleiber({ trocken = false, jetzt = new Date() } =
         aktionen.push({ ...kurz(it), art, ergebnis: 'schon über alten Reminder gemeldet' });
         continue;
       }
+      if (art === 'kunden_erinnerung' && feiertagssperre(jetzt)) { aktionen.push({ ...kurz(it), art, ergebnis: 'Feiertagssperre, nicht gesendet' }); continue; }
       if (trocken) { aktionen.push({ ...kurz(it), art, ergebnis: 'würde senden' }); continue; }
       if (wochenende) { aktionen.push({ ...kurz(it), art, ergebnis: 'Wochenende, verschoben' }); continue; }
       try {
@@ -460,7 +463,7 @@ let _letzterLaufTag = null;
 export function startLiegenbleiberScheduler() {
   const check = () => {
     const jetzt = new Date();
-    const stunde = Number(jetzt.toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
+    const stunde = berlinZeit(jetzt).stunde;
     const tag = berlinTag(jetzt);
     if (stunde < LAUF_STUNDE || _letzterLaufTag === tag) return;
     _letzterLaufTag = tag;

@@ -6,6 +6,7 @@
 // Idempotenz über die neue Spalte `reminder_gesendet_at`.
 
 import { supabase } from './supabase.js';
+import { sollStarten } from './zeitplan.js';
 import { sendTeamAlertMail } from './mail.js';
 
 let running = false;
@@ -83,10 +84,8 @@ export function getLiveTerminReminderStatus() {
 export function startLiveTerminReminderScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS  = 180 * 1000;
-  const check = () => {
-    const now = new Date();
-    const berlinHour = Number(now.toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
-    if (berlinHour !== 9) return;
+  const check = async () => {
+    if (!(await sollStarten('golive_erinnerung'))) return;
     runLiveTerminReminderRound().catch(err => console.error('[live-termin-reminder]', err.message));
   };
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);

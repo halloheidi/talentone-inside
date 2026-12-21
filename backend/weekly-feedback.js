@@ -9,6 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { supabase } from './supabase.js';
+import { sollStarten } from './zeitplan.js';
 import { sendFeedbackAnfrage } from './mail.js';
 import { getPublicBaseUrl } from './branding.js';
 
@@ -44,6 +45,7 @@ async function fetchCandidates() {
   // das die Mindest-Laufzeit erreicht hat.
   const byKunde = new Map();
   for (const p of projekte) {
+    if (!p.kunde_id) continue;   // sonst scheitert die Kundenabfrage unten an null
     const start = p.start_phase1 || p.live_termin;
     if (!start) continue;
     const liveTag = tageSeit(start);
@@ -120,11 +122,8 @@ export function getWeeklyFeedbackStatus() {
 export function startWeeklyFeedbackScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS = 250 * 1000;
-  const check = () => {
-    const now = new Date();
-    const wd = now.toLocaleString('en-US', { weekday: 'short', timeZone: 'Europe/Berlin' });
-    const hour = Number(now.toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
-    if (wd !== 'Fri' || hour !== 10) return;
+  const check = async () => {
+    if (!(await sollStarten('kunden_feedback'))) return;
     runWeeklyFeedback().catch(err => console.error('[weekly-feedback]', err.message));
   };
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);

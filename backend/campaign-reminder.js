@@ -10,6 +10,7 @@
 // ohne je doppelt zu senden.
 
 import { supabase } from './supabase.js';
+import { sollStarten } from './zeitplan.js';
 import { aktuellePhaseInfo } from './meta-laufphasen.js';
 import { garantieStatus } from './meta-metriken.js';
 
@@ -223,9 +224,8 @@ export function getCampaignReminderStatus() {
 export function startCampaignReminderScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS = 300 * 1000;
-  const check = () => {
-    const berlinHour = Number(new Date().toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
-    if (berlinHour !== 8) return;
+  const check = async () => {
+    if (!(await sollStarten('kampagnen_meilenstein'))) return;
     runCampaignReminder().catch(err => console.error('[campaign-reminder]', err.message));
   };
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);

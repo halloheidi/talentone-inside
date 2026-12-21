@@ -5,12 +5,13 @@
 // nicht in den letzten 5 Tagen erinnert wurden. Nutzt reminder_email-
 // Template je Marke, löst Merge-Tags auf und sendet über
 // sendErinnerungsMail (angebote@… + Reply-To info@nowagwirth.de, Team-BCC).
-// Idempotent per Feld reminder_sent_at (nicht persistiert — Signal ist die
-// Zeit seit letzter Erinnerung + der eigene 5-Tage-Guard über updated_at).
-//
-// Sendet höchstens EINE Erinnerung pro Rechnung pro Woche.
+// Sperrfrist: talentone_invoices.reminder_sent_at, höchstens eine Erinnerung je Rechnung
+// alle 5 Tage. Nicht an last_synced_at hängen, das setzt invoice-sync alle 15 Minuten neu.
+// Auch die manuelle Runde (POST /api/invoices/reminders/run) braucht die Freigabe
+// „rechnungserinnerung" und ruht während der Feiertagssperre.
 
 import { supabase } from './supabase.js';
+import { sollStarten, istFreigegeben, feiertagssperre } from './zeitplan.js';
 import { sendErinnerungsMail } from './mail.js';
 
 const EUR = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
@@ -26,18 +27,14 @@ function fillMergeTags(text, ctx) {
   return String(text || '').replace(/\{\{(\w+)\}\}/g, (_, k) => (ctx[k] == null ? '' : String(ctx[k])));
 }
 
-/** Fügt eine Notiz an eine Invoice-Row an (letzte Erinnerungs-Zeitpunkt). */
-async function markReminderSent(invoiceId) {
-  await supabase.from('talentone_invoices')
-    .update({ last_synced_at: new Date().toISOString() }) // Signal-Marker (auch für Cooldown)
-    .eq('id', invoiceId);
+/** Erinnerungsdatum setzen. Wirft bei Fehler, damit nie ohne Sperrfrist gesendet wird. */
+async function setReminderSent(invoiceId, wert) {
+  const { error } = await supabase.from('talentone_invoices')
+    .update({ reminder_sent_at: wert }).eq('id', invoiceId);
+  if (error) throw new Error(`reminder_sent_at: ${error.message}`);
 }
 
-/**
- * Wählt fällige Kandidaten: überfällig, nicht bezahlt, letzter Sync
- * älter als COOLDOWN. Als konservative Näherung nutzen wir last_synced_at
- * als "vorher schon einmal berührt"-Marker.
- */
+/** Überfällig, nicht bezahlt, in den letzten COOLDOWN-Tagen nicht erinnert. */
 async function fetchCandidates() {
   const cutoffIso = new Date(Date.now() - REMINDER_COOLDOWN_DAYS * 86400000).toISOString();
   const todayIso  = new Date().toISOString().slice(0, 10);
@@ -45,7 +42,7 @@ async function fetchCandidates() {
     .select('*')
     .in('status', ['sent', 'partially_paid', 'overdue'])
     .lt('due_date', todayIso)
-    .or(`last_synced_at.is.null,last_synced_at.lt.${cutoffIso}`);
+    .or(`reminder_sent_at.is.null,reminder_sent_at.lt.${cutoffIso}`);
   if (error) throw new Error(error.message);
   return data || [];
 }
@@ -97,12 +94,15 @@ async function processOne(inv) {
   const body = fillMergeTags(templateText, ctx);
   const subject = `Erinnerung: Rechnung ${rechnungsNr} noch offen`;
 
+  let markiert = false;
   try {
+    await setReminderSent(inv.id, new Date().toISOString());
+    markiert = true;
     await sendErinnerungsMail({ to, offerBrand: inv.brand, subject, body });
-    await markReminderSent(inv.id);
     console.log(`[reminder] Rechnung ${inv.id.slice(0, 8)} → Erinnerung an ${to}`);
     return { invoiceId: inv.id, sent: true, to };
   } catch (err) {
+    if (markiert) await setReminderSent(inv.id, inv.reminder_sent_at || null).catch(e => console.warn('[reminder]', e.message));
     console.warn(`[reminder] Mail fehlgeschlagen für ${inv.id.slice(0, 8)}: ${err.message}`);
     return { invoiceId: inv.id, sent: false, error: err.message };
   }
@@ -110,6 +110,8 @@ async function processOne(inv) {
 
 export async function runReminderRound() {
   if (running) return { skipped: true };
+  if (feiertagssperre()) return { skipped: true, reason: 'feiertagssperre' };
+  if (!(await istFreigegeben('rechnungserinnerung'))) return { skipped: true, reason: 'nicht_freigegeben' };
   running = true;
   const t0 = Date.now();
   const results = [];
@@ -133,10 +135,8 @@ export function startReminderScheduler() {
     console.warn('[reminder] EASYBILL_API_KEY nicht gesetzt — Scheduler nicht gestartet.');
     return;
   }
-  const check = () => {
-    const now = new Date();
-    const berlinHour = Number(now.toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
-    if (berlinHour !== 9) return;
+  const check = async () => {
+    if (!(await sollStarten('rechnungserinnerung'))) return;
     runReminderRound().catch(err => console.error('[reminder]', err.message));
   };
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);

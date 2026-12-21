@@ -3,6 +3,7 @@
 //   "📊 Wochenupdate: bisher X Bewerbungen ([Y] diese Woche), Z qualifiziert."
 
 import { supabase } from './supabase.js';
+import { sollStarten } from './zeitplan.js';
 import { notifyKunde } from './close.js';
 
 let running = false;
@@ -87,11 +88,8 @@ export function getWeeklyCloseSummaryStatus() {
 export function startWeeklyCloseSummaryScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS  = 240 * 1000;
-  const check = () => {
-    const now = new Date();
-    const berlinWeekday = now.toLocaleString('en-US', { weekday: 'short', timeZone: 'Europe/Berlin' }); // 'Mon'
-    const berlinHour = Number(now.toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
-    if (berlinWeekday !== 'Mon' || berlinHour !== 8) return;
+  const check = async () => {
+    if (!(await sollStarten('close_wochennotiz'))) return;
     runWeeklyCloseSummary().catch(err => console.error('[weekly-close-summary]', err.message));
   };
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);

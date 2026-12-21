@@ -11,6 +11,7 @@
 // bei Bedarf den Skip-Log.
 
 import { supabase } from './supabase.js';
+import { sollStarten } from './zeitplan.js';
 import { runMonthlyBillingForOffer } from './invoice-service.js';
 
 const BILLING_TRIGGER_DAY = Number(process.env.BILLING_TRIGGER_DAY || 25);
@@ -76,9 +77,7 @@ export function getBillingCronStatus() {
 /**
  * Startet den täglich-06:00-Berlin-Check. An Trigger-Tagen wird
  * runMonthlyBillingRound() aufgerufen — an allen anderen Tagen no-op.
- * Der Berlin-06:00-Cron wird über die Zeitzonen-Differenz zu UTC abgebildet
- * (setInterval mit 1h-Tick, prüft in jedem Tick ob es "06:00 Europe/Berlin"
- * ist).
+ * Stündlicher Tick; Zeitfenster und Freigabe prüft sollStarten() in zeitplan.js.
  */
 export function startBillingScheduler() {
   const CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1h
@@ -88,12 +87,9 @@ export function startBillingScheduler() {
     console.warn('[billing-cron] EASYBILL_API_KEY nicht gesetzt — Scheduler nicht gestartet.');
     return;
   }
-  const check = () => {
+  const check = async () => {
     const now = new Date();
-    // "Berlin 06:00" — best-effort ohne extra Tz-Bibliothek.
-    // Berlin ist UTC+1/2. Wir triggern zwischen 5–6 UTC (das trifft den Bereich).
-    const berlinHour = Number(now.toLocaleString('de-DE', { hour: '2-digit', hour12: false, timeZone: 'Europe/Berlin' }));
-    if (berlinHour !== 6) return;
+    if (!(await sollStarten('monatsrechnungen', now))) return;
     runMonthlyBillingRound({ today: now })
       .catch(err => console.error('[billing-cron]', err.message));
   };
