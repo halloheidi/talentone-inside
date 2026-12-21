@@ -1950,8 +1950,8 @@ router.post('/angebot/:token/akzeptieren', async (req, res) => {
 
     // Bestehender Annahme-Pfad: easybill finalisieren + Projekt anlegen.
     if (updated.easybill_document_id) { try { await ensureFinalized(updated.easybill_document_id); } catch (e) { console.warn('[angebot/akzeptieren finalize]', e.message); } }
-    let projekt = null;
-    try { projekt = (await ensureProjektForOffer(updated)).projekt; } catch (e) { console.error('[angebot/akzeptieren projekt]', e.message); }
+    let projekt = null, kundeHinweis = null;
+    try { ({ projekt, kunde_hinweis: kundeHinweis } = await ensureProjektForOffer(updated)); } catch (e) { console.error('[angebot/akzeptieren projekt]', e.message); }
 
     // Kickoff als nächster Schritt am Projekt vormerken (idempotent).
     if (projekt?.id) {
@@ -1982,8 +1982,8 @@ router.post('/angebot/:token/akzeptieren', async (req, res) => {
       await sendTeamAlertMail({
         subject: `✅ ${firma} hat das Angebot angenommen`,
         headline: `${firma} hat angenommen`,
-        lead: `Angenommen von ${name}${funktion ? ` (${funktion})` : ''}.${angenommeneOptionen.length ? ` Optionen: ${angenommeneOptionen.map(o => o.title).join(', ')}` : ' Keine Zusatzoptionen.'} Nächster Schritt: Kickoff planen.`,
-        linkUrl: projekt?.id ? `${process.env.INSIDE_BASE_URL || 'https://inside.talent-one.de'}/kunden/${updated.customer_id || ''}` : null,
+        lead: `Angenommen von ${name}${funktion ? ` (${funktion})` : ''}.${angenommeneOptionen.length ? ` Optionen: ${angenommeneOptionen.map(o => o.title).join(', ')}` : ' Keine Zusatzoptionen.'} Nächster Schritt: Kickoff planen.${kundeHinweis ? ` Kundenzuordnung: ${kundeHinweis}` : ''}`,
+        linkUrl: projekt?.id ? `${process.env.INSIDE_BASE_URL || 'https://inside.talent-one.de'}/kunden/${projekt.kunde_id || updated.customer_id || ''}` : null,
         linkLabel: 'Zum Kunden',
       });
     } catch (e) { console.warn('[angebot/akzeptieren team]', e.message); }

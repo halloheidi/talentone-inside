@@ -123,7 +123,7 @@ export default function NewProjectModal({ open, onClose, kunde }) {
       const res = await api('/jobs/quick-create', { method: 'POST', body });
 
       if (body.mode === 'formular') {
-        setSuccess({ mode: 'formular', email: kunde.email });
+        setSuccess({ mode: 'formular', email: kunde.email, hinweis: res.projekt_hinweis });
       } else {
         reset();
         onClose?.();
@@ -165,6 +165,7 @@ export default function NewProjectModal({ open, onClose, kunde }) {
         <div className="invite-success">
           <strong>Briefing-Mail verschickt.</strong>
           <p>Wir haben eine Briefing-Anfrage an <strong>{success.email}</strong> geschickt. Das Projekt steht jetzt mit Status „[Briefing ausstehend]" in der Kanban-Übersicht. Sobald der Kunde antwortet, kannst du die Details manuell ergänzen oder einen neuen Briefing-Modus starten.</p>
+          {success.hinweis && <p>{success.hinweis}</p>}
           <button className="btn-primary" onClick={() => { reset(); onClose?.(); }}>Schließen</button>
         </div>
       ) : (

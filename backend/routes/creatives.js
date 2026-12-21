@@ -31,6 +31,11 @@ import { identitaet } from '../identitaet.js';
 import { SPRACHEN, istSprache, uebersetzeFelder, liesUndUebersetzeKi, entferneTexteAusBild, laengenWarnungen, findeGesichter, textSchluessel, aufZeilen } from '../sprachvariante.js';
 import { registriereLaufTyp, starteLauf, aktiverLauf, letzterLauf, aktualisiereLauf, beendeLauf, fuehreAus, istBeendet } from '../laeufe.js';
 import { ladeAusgangslage, entwirfMotive, normalisiereMotiv, renderMotiv, EA_FORMATE, verbessereFoto, erzeugeKiBild } from '../eigene-anzeige.js';
+import { fotoFreigabe, ermittleFarben } from '../eigene-anzeige.js';
+import { KONZEPT_REIHENFOLGE, liesBildtexte, erzeugeFlaeche, setzeFusszeile, pruefeBild } from '../konzept-nachbau.js';
+import { faktenliste, pruefeZahlen } from '../konzept-fakten.js';
+import { normalizeImageForStorage } from '../imageops.js';
+import { anzeigeOrt } from '../identitaet.js';
 import { randomUUID } from 'node:crypto';
 
 // Lädt den Kunden eines Jobs und wendet die neutrale Identität an, falls die Stelle anonym ist.
@@ -595,7 +600,7 @@ async function fuehreGenerierungAus(lauf) {
   else { console.error(`[generate-bg] Alle Bilder fehlgeschlagen für job ${job_id}`); recordGenError(job_id, fehler[0]?.fehler || 'Alle Generierungsversuche fehlgeschlagen'); }
   await beendeLauf(lauf.id, { fertig, fehler, ergebnis });
 }
-registriereLaufTyp('creatives', fuehreGenerierungAus);
+registriereLaufTyp('creatives', lauf => (lauf.params?.konzept ? fuehreKonzeptAus(lauf) : fuehreGenerierungAus(lauf)));
 
 /* POST /api/creatives/generate  body: { job_id, motiv, varianten?: 1-3 }
    Antwortet SOFORT mit 202 + erwarteter Bilderzahl. Die eigentliche Generierung
@@ -2074,6 +2079,124 @@ router.patch('/:id/eigene-anzeige', async (req, res) => {
     res.json({ creatives: aktualisiert });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
+
+/* ═══════════════ Creatives V2 · Bildquelle „Konzept nachbauen“ ═══════════════
+   1. POST /v2/konzept/lesen { job_id, referenz } → Texte der Referenz, Faktenliste, Fußzeile (Vorschlag)
+   2. POST /v2/konzept/start { job_id, referenz, texte[{alt,neu}], fuss, trotzdem? } → DB-Lauf, 3 Bilder
+   referenz: { creative_id } | { foto_id } | { upload_url } (upload: data-URI nur bei „lesen“) */
+const KONZEPT_REF = `/storage/v1/object/public/${CREATIVES_BUCKET}/konzept/`;
+const fehlerMit = (status, msg) => Object.assign(new Error(msg), { status });
+
+async function konzeptKontext(job_id, referenz) {
+  const { data: job } = await supabase.from('talentone_jobs').select('*').eq('id', job_id).maybeSingle();
+  if (!job) throw fehlerMit(404, 'Stelle nicht gefunden.');
+  const kunde = await ladeIdentitaet(job);
+  if (kunde?.keine_ki_bilder) throw fehlerMit(403, 'Für diesen Kunden sind KI-Bilder deaktiviert.');
+  let url = null, foto = null, freigabeFehlt = false;
+  if (referenz?.creative_id) {
+    const { data: c } = await supabase.from('talentone_creatives').select('id, job_id, typ, bild_url, render_spec').eq('id', referenz.creative_id).maybeSingle();
+    if (!c?.bild_url || c.job_id !== job.id || c.typ === 'video') throw fehlerMit(404, 'Entwurf nicht gefunden.');
+    url = c.bild_url; freigabeFehlt = !!c.render_spec?.freigabe_fehlt;
+  } else if (referenz?.foto_id) {
+    ({ data: foto } = await supabase.from('talentone_referenzbilder').select('*').eq('id', referenz.foto_id).maybeSingle());
+    if (!foto?.bild_url || foto.kunde_id !== job.kunde_id) throw fehlerMit(404, 'Bild gehört nicht zu diesem Kunden.');
+    const f = fotoFreigabe(foto);
+    if (f.status === 'gesperrt') throw fehlerMit(403, 'Dieses Bild hat der Kunde gesperrt.');
+    if (foto.ki_verarbeitung_erlaubt === false) throw fehlerMit(403, 'Für dieses Bild ist KI-Verarbeitung gesperrt.');
+    url = foto.bild_url; freigabeFehlt = foto.hat_person === true && f.status !== 'ok';
+  } else if (typeof referenz?.upload_url === 'string') {
+    if (!referenz.upload_url.startsWith(`${process.env.SUPABASE_URL}${KONZEPT_REF}${job.id}/`)) throw fehlerMit(400, 'Ungültiges Referenzbild.');
+    url = referenz.upload_url;
+  } else throw fehlerMit(400, 'Referenzbild fehlt.');
+  return { job, kunde, url, foto, freigabeFehlt };
+}
+
+router.post('/v2/konzept/lesen', async (req, res) => {
+  const { job_id, upload } = req.body || {};
+  let { referenz } = req.body || {};
+  if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
+  try {
+    if (upload) {
+      const m = /^data:image\/[a-z0-9.+-]+;base64,(.+)$/i.exec(String(upload));
+      if (!m) throw fehlerMit(400, 'Bitte ein Bild hochladen (JPG, PNG oder WebP).');
+      const { data: job } = await supabase.from('talentone_jobs').select('id').eq('id', job_id).maybeSingle();
+      if (!job) throw fehlerMit(404, 'Stelle nicht gefunden.');
+      const n = await normalizeImageForStorage(Buffer.from(m[1], 'base64'), { label: 'Referenzbild' });
+      referenz = { upload_url: await uploadBuffer({ bucket: CREATIVES_BUCKET, path: `konzept/${job.id}/referenz-${randomUUID()}.${n.ext}`, buffer: n.buffer, contentType: n.contentType }) };
+    }
+    const { job, kunde, url, freigabeFehlt } = await konzeptKontext(job_id, referenz);
+    const { texte: gelesen } = await liesBildtexte((await fetchAsBuffer(url)).buffer);
+    const fakten = faktenliste(job);
+    res.json({
+      referenz, referenz_url: url, freigabe_fehlt: freigabeFehlt,
+      texte: gelesen.filter(t => t.rolle === 'inhalt').map(t => ({ alt: t.text, neu: t.text })),
+      fakten,
+      fuss: { titel: job.stelle || '', kunde: kunde?.firmenname || '', ort: anzeigeOrt(job), cta: 'Jetzt bewerben ↗' },
+    });
+  } catch (err) { res.status(err instanceof UnsupportedImageError ? 400 : err.status || 500).json({ error: err.userMessage || err.message }); }
+});
+
+router.post('/v2/konzept/start', async (req, res) => {
+  const { job_id, referenz, trotzdem } = req.body || {};
+  if (!job_id) return res.status(400).json({ error: 'job_id ist Pflicht.' });
+  try {
+    const str = (v, n) => String(v ?? '').trim().slice(0, n);
+    const texte = (Array.isArray(req.body.texte) ? req.body.texte : []).slice(0, 60).map(t => ({ alt: str(t?.alt, 300), neu: str(t?.neu, 300) })).filter(t => t.alt);
+    const f = req.body.fuss || {};
+    const fuss = { titel: str(f.titel, 120), kunde: str(f.kunde, 120), ort: str(f.ort, 80), cta: str(f.cta, 60) };
+    if (!texte.some(t => t.neu)) throw fehlerMit(400, 'Keine Bildtexte angegeben.');
+    if (!fuss.titel) throw fehlerMit(400, 'Der Titel der Fußzeile fehlt.');
+    const { job } = await konzeptKontext(job_id, referenz);
+    // Vor den kostenpflichtigen Bildern: Zahlen ohne Beleg melden.
+    const punkte = pruefeZahlen(texte.map(t => t.neu).filter(Boolean), faktenliste(job));
+    if (punkte.length && !trotzdem) return res.status(409).json({ error: 'Zahlen ohne Beleg in den Stellenangaben.', punkte });
+    if (await aktiverLauf(job_id, 'creatives')) throw fehlerMit(409, 'Für diese Stelle läuft bereits eine Bild-Erstellung.');
+    const lauf = await starteLauf({ job_id, typ: 'creatives', gesamt: KONZEPT_REIHENFOLGE.length, params: { konzept: { gruppe: randomUUID(), referenz, texte, fuss } }, gestartet_von: req.user?.email || null });
+    res.status(202).json({ lauf_id: lauf.id });
+    fuehreAus(lauf);
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+
+// Master 4:5 zuerst, danach 1:1 und 9:16 gleichzeitig (je Bild rund 2 Minuten). Nach einem Neustart werden fertige Formate übersprungen.
+async function fuehreKonzeptAus(lauf) {
+  const { gruppe, referenz, texte, fuss } = lauf.params.konzept;
+  const { job, kunde, url, foto, freigabeFehlt } = await konzeptKontext(lauf.job_id, referenz);
+  const farben = await ermittleFarben(kunde);
+  const logoBuffer = kunde?.logo_url || kunde?.logo_transparent_url ? await resolveTransparentLogo(kunde) : null;
+  const fakten = faktenliste(job);
+  const { data: vorhanden } = await supabase.from('talentone_creatives').select('id, format, render_spec').eq('job_id', job.id).eq('render_spec->>gruppe', gruppe);
+  const fertigeFormate = new Map((vorhanden || []).map(c => [c.format, c]));
+  const fehler = [];
+  let fertig = fertigeFormate.size;
+  let master = fertigeFormate.has('feed') ? (await fetchAsBuffer(fertigeFormate.get('feed').render_spec.basis_url)).buffer : null;
+  const baue = async (format) => {
+    if (fertigeFormate.has(format) || await istBeendet(lauf.id)) return;
+    try {
+      if (format !== 'feed' && !master) throw new Error('4:5-Vorlage fehlt.');
+      const flaeche = await erzeugeFlaeche({ format, quelle: format === 'feed' ? (await fetchAsBuffer(url)).buffer : master, texte });
+      if (format === 'feed') master = flaeche;
+      const bild = await setzeFusszeile({ format, flaeche, fuss, farben, logoBuffer });
+      const pruefung = await pruefeBild({ format, bild, texte, fuss, fakten });
+      const lade = (art, buffer) => uploadBuffer({ bucket: CREATIVES_BUCKET, path: `konzept/${job.id}/${gruppe}-${format}-${art}.png`, buffer, contentType: 'image/png' });
+      const basis_url = await lade('basis', flaeche);
+      const { error } = await supabase.from('talentone_creatives').insert({
+        job_id: job.id, format, typ: 'bild', status: 'fertig', bild_url: await lade('fertig', bild), bild_ohne_logo_url: null,
+        prompt: `Konzept nachgebaut · Hook: "${(texte.find(t => t.neu)?.neu || '').slice(0, 120)}"`, quelle: 'konzept', referenzbild_id: foto?.id || null,
+        render_spec: { kind: 'konzept', gruppe, referenz, referenz_url: url, basis_url, texte, fuss, farben: { haupt: farben.haupt, akzent: farben.akzent }, pruefung, freigabe_fehlt: freigabeFehlt },
+      });
+      if (error) throw new Error(`DB-Insert: ${error.message}`);
+      fertig++;
+    } catch (err) {
+      console.error(`[konzept] ${format}:`, err.message);
+      fehler.push({ fehler: `${format}: ${String(err.message || err).slice(0, 300)}` });
+    }
+    await aktualisiereLauf(lauf.id, { fertig, fehler });
+  };
+  const [erstes, ...weitere] = KONZEPT_REIHENFOLGE;
+  await baue(erstes);
+  await Promise.all(weitere.map(baue));
+  await beendeLauf(lauf.id, { fertig, fehler });
+}
 
 /* POST /api/creatives/v2/szenen-komposition
    body: { job_id, foto_id, spruch?, text_stil?, format?, kunde_informiert_bestaetigt? }

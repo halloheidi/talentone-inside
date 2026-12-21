@@ -12,6 +12,7 @@ import { syncKriterienMitFeldern, normalizeKriterien, normalizeKriterienStruktur
 import { computeAutoTabStatus, effectiveTabStatus } from '../tab-status.js';
 import { metaMetrikenFuerProjekt } from '../meta-metriken.js';
 import { laufzeitStatus } from '../laufzeit.js';
+import { offeneProjekte, uebernimmFreiesProjekt, PLATZHALTER_PROJEKT } from '../projekt-zuordnung.js';
 import { invalidateKanban } from '../kanban-cache.js';
 import { anzahlPersonen, personenGruppen } from '../dubletten.js';
 import { BEARB_RANK, deriveBearbeitung } from '../bewerber-bearbeitung.js';
@@ -69,6 +70,7 @@ router.post('/:id/anonym/logo', async (req, res) => {
 
 /* Umbau „Projekt in die Stelle": jede Stelle hat genau ein verknüpftes Projekt.
    Idempotent: projekt_id gesetzt → laden; sonst bestehendes (kunde_id, stelle) teilen;
+   sonst freies Projekt des Kunden (mit Angebot, sonst Platzhalter) nehmen;
    sonst neu anlegen (status 'vorbereitung', vertragsmodell leer) + verknüpfen. */
 async function ensureProjektFuerJob(job) {
   if (!job?.kunde_id) return null;
@@ -82,6 +84,10 @@ async function ensureProjektFuerJob(job) {
       .eq('kunde_id', job.kunde_id).eq('projekt', stelle).order('created_at', { ascending: true }).limit(1).maybeSingle();
     if (ex) { await supabase.from('talentone_jobs').update({ projekt_id: ex.id }).eq('id', job.id); return ex; }
   }
+  try {
+    const frei = await uebernimmFreiesProjekt(job);
+    if (frei) { invalidateKanban(); return frei; }
+  } catch (e) { console.warn('[ensureProjektFuerJob]', e.message); return null; }
   const { data: kunde } = await supabase.from('talentone_kunden')
     .select('id, firmenname, email, agentur, close_lead_id').eq('id', job.kunde_id).maybeSingle();
   const finalAgentur = kunde?.agentur === 'nowagwirth' ? 'nowagwirth' : 'talentone';
@@ -176,6 +182,22 @@ router.get('/:id', async (req, res) => {
   res.json({ job: data, projekt, meta, laufzeit, geteilt_mit });
 });
 
+/* Projektangaben aus dem „Neue Stelle"-Dialog für ein ÜBERNOMMENES Projekt: nur was
+   ausdrücklich gesetzt ist, damit Garantie/Status aus dem Angebot erhalten bleiben. */
+function projektVorgaben(b, kunde) {
+  const patch = {};
+  if (b.projekt_status && b.projekt_status !== 'vorbereitung') patch.status = b.projekt_status;
+  if (b.projektdauer) patch.projektdauer = b.projektdauer;
+  if (b.fotograf_noetig && kunde.agentur === 'nowagwirth') patch.fotograf_noetig = true;
+  if (b.zahlung_aufgeteilt) patch.zahlung_aufgeteilt = true;
+  if (b.kickoff_termin) patch.kickoff_termin = b.kickoff_termin;
+  if (b.garantie) {
+    patch.garantie = true;
+    if (b.garantie_details) patch.garantie_details = String(b.garantie_details).trim();
+  }
+  return patch;
+}
+
 /* POST /api/jobs/quick-create
    Erstellt einen Job für einen BESTEHENDEN Kunden via URL/PDF/Manual/Formular.
    body: { kunde_id, mode: 'url'|'file'|'manual'|'formular', url?|fileData+fileType?|job?, customText? } */
@@ -236,9 +258,19 @@ router.post('/quick-create', async (req, res) => {
     notifyKunde(kunde, `📋 Onboarding-Formular an Kunden gesendet am ${new Date().toLocaleDateString('de-DE')}`)
       .catch(err => console.warn('[jobs/quick-create/formular close-note]', err.message));
 
-    // Projekt in Kanban anlegen
-    await supabase.from('talentone_projekte').insert({
-      projekt: '[Wartet auf Briefing]',
+    // Projekt: freies Angebots-/Platzhalter-Projekt nehmen. Einen neuen Platzhalter nur,
+    // wenn der Kunde kein offenes Projekt hat, und dann mit der Stelle verknüpft.
+    let projekte = [];
+    try { projekte = await offeneProjekte(kunde_id); } catch (e) { console.error('[quick-create projekte]', e.message); }
+    let projektHinweis = null;
+    try {
+      const frei = await uebernimmFreiesProjekt(job, { projekte, patch: projektVorgaben(req.body, kunde) });
+      if (frei) job.projekt_id = frei.id;
+    } catch (e) { console.error('[quick-create projekt-übernahme]', e.message); }
+    if (!job.projekt_id && projekte.length) {
+      projektHinweis = 'Kein Platzhalter-Projekt angelegt: Der Kunde hat bereits ein offenes Projekt. Projektangaben bitte an der Stelle unter „Vertrag & Status“ eintragen.';
+    } else if (!job.projekt_id) await supabase.from('talentone_projekte').insert({
+      projekt: PLATZHALTER_PROJEKT,
       kunde: kunde.firmenname,
       kunde_id,
       agentur: kunde.agentur,
@@ -249,10 +281,13 @@ router.post('/quick-create', async (req, res) => {
       garantie: !!garantie,
       garantie_details: garantie && garantie_details ? String(garantie_details).trim() : null,
       kickoff_termin: kickoff_termin || null,
-    }).then(({ error }) => { if (error) console.error('[quick-create projekt-insert]', error.message); })
-      .catch(err => console.error('[quick-create projekt-insert]', err.message));
+    }).select('id').single().then(async ({ data: p, error }) => {
+      if (error) return console.error('[quick-create projekt-insert]', error.message);
+      await supabase.from('talentone_jobs').update({ projekt_id: p.id }).eq('id', job.id);
+      job.projekt_id = p.id;
+    }).catch(err => console.error('[quick-create projekt-insert]', err.message));
 
-    return res.status(201).json({ job, mode: 'formular', mailSent: true });
+    return res.status(201).json({ job, mode: 'formular', mailSent: true, projekt_hinweis: projektHinweis });
   }
 
   // URL / PDF / Manual — extrahiert oder direkt übernommene Job-Daten
@@ -294,8 +329,13 @@ router.post('/quick-create', async (req, res) => {
       .select().single();
     if (jErr) return res.status(500).json({ error: `Job anlegen: ${jErr.message}` });
 
-    // Projekt in Kanban anlegen + den frischen Job direkt damit verknüpfen (projekt_id).
-    const { data: projektRow, error: pErr } = await supabase.from('talentone_projekte').insert({
+    // Freies Angebots-/Platzhalter-Projekt des Kunden nehmen, sonst Projekt in Kanban
+    // anlegen + den frischen Job direkt damit verknüpfen (projekt_id).
+    let frei = null;
+    try { frei = await uebernimmFreiesProjekt(job, { patch: projektVorgaben(req.body, kunde) }); }
+    catch (e) { console.error('[quick-create projekt-übernahme]', e.message); }
+    if (frei) { job.projekt_id = frei.id; invalidateKanban(); }
+    const { data: projektRow, error: pErr } = frei ? {} : await supabase.from('talentone_projekte').insert({
       projekt: job.stelle || 'Neues Projekt',
       kunde: kunde.firmenname,
       kunde_id,

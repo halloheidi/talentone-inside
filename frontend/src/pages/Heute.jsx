@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef, useLayoutEffect } from 'react';
 import { LiegtKachel } from '../components/Liegenbleiber.jsx';
+import { DuplikatKachel } from '../components/KundenDuplikat.jsx';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import PageContainer from '../components/PageContainer.jsx';
@@ -319,6 +320,8 @@ export default function Heute() {
         {error && <div className="alert alert-error">{error}</div>}
         {/* Liegenbleiber-Wächter: immer oben, nicht ausblendbar/wegklickbar. */}
         <LiegtKachel items={data?.liegenbleiber} onAbgebrochen={(id) => setData(d => ({ ...d, liegenbleiber: (d?.liegenbleiber || []).filter(x => x.job_id !== id) }))} />
+
+        <DuplikatKachel items={data?.duplikate} onErledigt={(id) => setData(d => ({ ...d, duplikate: (d?.duplikate || []).filter(x => x.id !== id) }))} />
 
         {/* Festes Kachelraster */}
         <HeuteLaeufe />

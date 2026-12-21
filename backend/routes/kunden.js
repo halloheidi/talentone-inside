@@ -626,7 +626,12 @@ router.get('/:id', async (req, res) => {
     if (proj) werbebudget_empfehlung = { aktiv: true, tagesbudget: proj.tagesbudget_empfehlung ?? null };
   } catch (e) { console.warn('[kunde/detail werbebudget]', e.message); }
 
-  res.json({ kunde: data, avv, werbebudget_empfehlung });
+  let duplikat_von_kunde = null;
+  if (data.duplikat_von) {
+    duplikat_von_kunde = (await supabase.from('talentone_kunden')
+      .select('id, firmenname').eq('id', data.duplikat_von).maybeSingle()).data || null;
+  }
+  res.json({ kunde: data, avv, werbebudget_empfehlung, duplikat_von_kunde });
 });
 
 /* GET /api/kunden/:id/verwaiste-angebote — verwaiste Angebote (ohne customer_id),
@@ -1333,7 +1338,7 @@ router.post('/formular-anlegen', async (req, res) => {
   if (kErr) return res.status(500).json({ error: `Kunde anlegen: ${kErr.message}` });
 
   // Wartender Job (Platzhalter) — damit GET /formular/:token den projekttyp findet
-  const { error: jErr } = await supabase
+  const { data: job, error: jErr } = await supabase
     .from('talentone_jobs')
     .insert({
       kunde_id: kunde.id,
@@ -1342,11 +1347,11 @@ router.post('/formular-anlegen', async (req, res) => {
       eingabe_methode: 'neu',
       vorqualifizierung: pt === 'mitarbeitergewinnung' && finalAgentur === 'nowagwirth',
       formdata_komplett: { _wartet_auf_briefing: true },
-    });
+    }).select('id').single();
   if (jErr) console.error('[formular-anlegen] Job anlegen:', jErr.message);
 
   // Projekt in Kanban anlegen — sonst taucht der neue Kunde nirgends auf.
-  const { error: pErr } = await supabase.from('talentone_projekte').insert({
+  const { data: projektRow, error: pErr } = await supabase.from('talentone_projekte').insert({
     projekt: '[Wartet auf Briefing]',
     kunde: kunde.firmenname || kunde.email,
     kunde_id: kunde.id,
@@ -1357,8 +1362,11 @@ router.post('/formular-anlegen', async (req, res) => {
     email: kunde.email || null,
     close_lead_id: kunde.close_lead_id || null,
     updated_at: new Date().toISOString(),
-  });
+  }).select('id').single();
   if (pErr) console.error('[formular-anlegen] Projekt-Insert:', pErr.message);
+  if (job?.id && projektRow?.id) {
+    await supabase.from('talentone_jobs').update({ projekt_id: projektRow.id }).eq('id', job.id);
+  }
 
   const formularUrl = `${getPublicBaseUrl(kunde.agentur)}/formular/${token}`;
   try {

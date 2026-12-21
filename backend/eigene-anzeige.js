@@ -315,9 +315,9 @@ export async function renderMotiv({ motiv, farben, fotos: fotoListe = [], logoBu
   return { bilder, freigabeFehlt, foto };
 }
 
-/** Darf ein Creative an Kunden/Meta raus? Eigene Anzeigen mit fehlender Fotofreigabe nicht. */
+/** Darf ein Creative an Kunden/Meta raus? Bei fehlender Fotofreigabe nicht. */
 export function versandGesperrt(c) {
-  return !!(c?.render_spec && c.render_spec.kind === 'eigene_anzeige' && c.render_spec.freigabe_fehlt);
+  return ['eigene_anzeige', 'konzept'].includes(c?.render_spec?.kind) && !!c.render_spec.freigabe_fehlt;
 }
 
 export const BILDQUELLEN = ['original', 'verbessert', 'ki'];

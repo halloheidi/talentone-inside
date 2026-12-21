@@ -41,10 +41,11 @@ function OfferTimeline({ o }) {
   if (abgelaufen) teile.push('Abgelaufen');
   const reminder = o.sent_at && !o.geoeffnet_am && o.status !== 'accepted' && !abgelaufen
     && (Date.now() - new Date(o.sent_at).getTime() > 7 * 86400000);
-  if (!teile.length && !reminder) return null;
+  if (!teile.length && !reminder && !o.kunden_hinweis) return null;
   return (
     <div style={{ marginTop: 4, fontSize: 11, color: 'var(--ink-4)', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
       {teile.length > 0 && <span>{teile.join(' · ')}</span>}
+      {o.kunden_hinweis && <span style={{ display: 'block', color: '#92400e' }}>👥 {o.kunden_hinweis}</span>}
       {reminder && <span style={{ padding: '1px 7px', borderRadius: 100, background: '#fff2d4', color: '#a34e00', fontWeight: 700 }}>⏰ 7 Tage ohne Öffnung</span>}
     </div>
   );

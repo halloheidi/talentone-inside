@@ -4,7 +4,8 @@
 // als auch vom Direkt-AB-Endpoint aufgerufen.
 
 import { supabase } from './supabase.js';
-import { createKundeFromSnapshot } from './offer-linking.js';
+import { kundeFuerAngebot, linkOfferToKunde } from './offer-linking.js';
+import { offeneProjekte, wartendesPlatzhalterProjekt } from './projekt-zuordnung.js';
 import { invalidateKanban } from './kanban-cache.js';
 
 // SKUs, die eigene Checklisten-Items auslösen (an beiden Marken angeglichen).
@@ -90,7 +91,7 @@ export function stellennameAusAngebot(offer) {
  * accepted-Übergang scheitern lassen.
  *
  * @param {object} offer — talentone_offers-Row
- * @returns {Promise<{projekt:object, created:boolean}>}
+ * @returns {Promise<{projekt:object, created:boolean, kunde_hinweis:string|null}>}
  */
 export async function ensureProjektForOffer(offer) {
   if (!offer?.id) throw new Error('offer.id fehlt.');
@@ -101,24 +102,34 @@ export async function ensureProjektForOffer(offer) {
     .select('*')
     .eq('offer_id', offer.id)
     .maybeSingle();
-  if (existing) return { projekt: existing, created: false };
+  if (existing) return { projekt: existing, created: false, kunde_hinweis: offer.kunden_hinweis || null };
 
   // Angebot ohne Inside-Kunden (easybill-only): JETZT — bei Annahme, nicht vorher —
-  // den Kunden aus easybill-Snapshot + Close anlegen (anrede_form aus dem KI-Panel,
-  // close_lead_id vom Angebot). So erzeugt ein abgelehntes Angebot keinen
+  // passenden Bestandskunden nehmen, sonst aus easybill-Snapshot + Close anlegen
+  // (anrede_form aus dem KI-Panel, close_lead_id vom Angebot). So erzeugt ein abgelehntes Angebot keinen
   // Karteileichen-Kunden.
   let customerId = offer.customer_id || null;
+  let kundeHinweis = offer.kunden_hinweis || null;
+  let leadId = offer.close_lead_id || null;
   if (!customerId) {
     try {
-      const neu = await createKundeFromSnapshot({
+      const { kunde, hinweis } = await kundeFuerAngebot({
         snapshot: offer.customer_snapshot, brand: offer.brand,
         anredeForm: offer.ki_kontext?.anrede_form,
         closeLeadId: offer.close_lead_id,
+        easybillCustomerId: offer.easybill_customer_id,
       });
-      customerId = neu.id;
-      await supabase.from('talentone_offers').update({ customer_id: customerId }).eq('id', offer.id);
+      customerId = kunde.id;
+      kundeHinweis = hinweis;
+      leadId = leadId || kunde.close_lead_id || null;
+      await linkOfferToKunde(offer.id, customerId);
+      if (hinweis) {
+        const { error: hErr } = await supabase.from('talentone_offers').update({ kunden_hinweis: hinweis }).eq('id', offer.id);
+        if (hErr) console.warn('[ensureProjektForOffer] Hinweis:', hErr.message);
+      }
     } catch (e) {
-      console.warn('[ensureProjektForOffer] Inside-Kunde-Anlage fehlgeschlagen:', e.message);
+      console.warn('[ensureProjektForOffer] Inside-Kunde-Zuordnung fehlgeschlagen:', e.message);
+      kundeHinweis = kundeHinweis || `Kundenzuordnung fehlgeschlagen: ${e.message}`;
     }
   }
 
@@ -161,15 +172,22 @@ export async function ensureProjektForOffer(offer) {
     }
   }
 
-  const { data: created, error } = await supabase
-    .from('talentone_projekte')
-    .insert({
+  // Wartet beim Kunden schon ein Platzhalter-Projekt, wird es zum Auftragsprojekt
+  // (statt als leeres Projekt neben dem neuen liegen zu bleiben).
+  let platzhalter = null;
+  if (customerId) {
+    try {
+      platzhalter = wartendesPlatzhalterProjekt(await offeneProjekte(customerId));
+    } catch (e) { console.warn('[ensureProjektForOffer] Platzhalter-Suche:', e.message); }
+  }
+
+  const felder = {
       projekt:            projektname,
       kunde:              firma,
       kunde_id:           customerId,
       agentur,
       gesuchte_positionen: stellenTitel || null,
-      close_lead_id:      offer.close_lead_id || null,
+      close_lead_id:      leadId,
       offer_id:           offer.id,
       projektart:         brandLabel,
       status:             'vorbereitung',
@@ -187,8 +205,17 @@ export async function ensureProjektForOffer(offer) {
       werbebudget_modus:      offer.werbebudget_modus || 'position',
       tagesbudget_empfehlung: offer.tagesbudget_empfehlung ?? null,
       updated_at:         new Date().toISOString(),
-    })
-    .select().single();
+  };
+  if (platzhalter) {
+    // Von Hand gepflegten Stand behalten, wo das Angebot nichts Eigenes mitbringt.
+    delete felder.status;
+    if (!guaranteeActive) { delete felder.garantie; delete felder.garantie_details; }
+    if (!stellenTitel) delete felder.gesuchte_positionen;
+    if (!leadId) delete felder.close_lead_id;
+  }
+  const { data: created, error } = platzhalter
+    ? await supabase.from('talentone_projekte').update(felder).eq('id', platzhalter.id).is('offer_id', null).select().single()
+    : await supabase.from('talentone_projekte').insert(felder).select().single();
 
   if (error) {
     // Rennt uns ein paralleler Sync über den UNIQUE-Index rein, greifen wir
@@ -196,7 +223,7 @@ export async function ensureProjektForOffer(offer) {
     if (String(error.message || '').toLowerCase().includes('duplicate key')) {
       const { data: raced } = await supabase
         .from('talentone_projekte').select('*').eq('offer_id', offer.id).maybeSingle();
-      if (raced) return { projekt: raced, created: false };
+      if (raced) return { projekt: raced, created: false, kunde_hinweis: kundeHinweis };
     }
     throw new Error(`talentone_projekte insert: ${error.message}`);
   }
@@ -210,8 +237,20 @@ export async function ensureProjektForOffer(offer) {
     try {
       const anzahlStellen = Math.max(1, 1 + (Number(offer.additional_positions_count) || 0));
       const kurz = offer.easybill_document_id || String(offer.id).slice(0, 8);
+      // Stellen des Kunden ohne eigenes Projekt gehören zu diesem Auftrag: verknüpfen
+      // statt „Stelle aus Angebot …" daneben anzulegen. Nur der Rest wird neu erzeugt.
+      const { data: kundenJobs, error: kjErr } = await supabase.from('talentone_jobs')
+        .select('id, projekt_id').eq('kunde_id', customerId).order('created_at', { ascending: false });
+      if (kjErr) throw new Error(kjErr.message);
+      const schonDa = (kundenJobs || []).filter(j => j.projekt_id === created.id).length;
+      const offen = (kundenJobs || []).filter(j => !j.projekt_id).slice(0, Math.max(0, anzahlStellen - schonDa));
+      for (const j of offen) {
+        const { error: vErr } = await supabase.from('talentone_jobs').update({ projekt_id: created.id }).eq('id', j.id);
+        if (vErr) throw new Error(vErr.message);
+      }
+      const vorhanden = schonDa + offen.length;
       const jobRows = [];
-      for (let i = 0; i < anzahlStellen; i++) {
+      for (let i = vorhanden; i < anzahlStellen; i++) {
         // Titel nur für die erste Stelle aus dem Angebot ableitbar (es gibt keine
         // getrennten Titel je Stelle); weitere bekommen einen Platzhalter zum Umbenennen.
         const stelle = (i === 0 && stellenTitel)
@@ -224,7 +263,7 @@ export async function ensureProjektForOffer(offer) {
           projekttyp:  'mitarbeitergewinnung',
         });
       }
-      const { error: jobErr } = await supabase.from('talentone_jobs').insert(jobRows);
+      const { error: jobErr } = jobRows.length ? await supabase.from('talentone_jobs').insert(jobRows) : {};
       if (jobErr) console.warn('[ensureProjektForOffer] Stellen-Anlage fehlgeschlagen:', jobErr.message);
     } catch (e) {
       console.warn('[ensureProjektForOffer] Stellen-Anlage fehlgeschlagen:', e.message);
@@ -232,5 +271,5 @@ export async function ensureProjektForOffer(offer) {
   }
 
   invalidateKanban();
-  return { projekt: created, created: true };
+  return { projekt: created, created: true, kunde_hinweis: kundeHinweis };
 }

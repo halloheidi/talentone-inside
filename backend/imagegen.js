@@ -1270,6 +1270,24 @@ export async function generateGezielteAenderung({ job, kunde, creative, wunsch, 
   return { bildUrl, bildOhneLogoUrl };
 }
 
+/** Ein gpt-image-2-Edit auf genau ein Eingabebild. Gibt den Bild-Buffer zurück (1 Bild, kostenpflichtig). */
+export async function bildEdit({ buffer, prompt, size }) {
+  if (!process.env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY nicht gesetzt.');
+  const norm = await normalizeImageForOpenAI(buffer, { label: 'Referenzbild' });
+  const form = new FormData();
+  form.append('model', 'gpt-image-2');
+  form.append('prompt', prompt);
+  form.append('size', size);
+  form.append('quality', 'high');
+  form.append('n', '1');
+  form.append('image[]', bufferToFile(norm.buffer, `referenz.${norm.ext}`, norm.contentType));
+  const response = await fetch(OPENAI_EDITS_API, { method: 'POST', headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, body: form });
+  if (!response.ok) throw new Error(`OpenAI ${response.status}: ${(await response.text()).slice(0, 400)}`);
+  const b64 = (await response.json()).data?.[0]?.b64_json;
+  if (!b64) throw new Error('OpenAI: keine Bild-Daten in Response.');
+  return Buffer.from(b64, 'base64');
+}
+
 /* ─────────────── Szenen-Komposition (Creative-Wizard V2) ───────────────
    „Umgebungsfoto beleben": gpt-image-2-Edit setzt generische KI-Personen bei
    plausibler Tätigkeit in die ECHTE Umgebung. Keine Schilder/Texte ändern, keine

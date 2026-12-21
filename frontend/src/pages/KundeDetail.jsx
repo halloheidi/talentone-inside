@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { DuplikatHinweis } from '../components/KundenDuplikat.jsx';
 import { api } from '../lib/api.js';
 import { fileToBase64, downloadFromUrl } from '../lib/files.js';
 import { getBrandBaseUrl } from '../lib/branding.js';
@@ -34,6 +35,7 @@ export default function KundeDetail() {
   const { kundeId } = useParams();
   const [kunde, setKunde] = useState(null);
   const [avv, setAvv] = useState(null);
+  const [duplikatVon, setDuplikatVon] = useState(null);
   const [werbebudgetEmpf, setWerbebudgetEmpf] = useState(null); // {aktiv, tagesbudget} | null
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -251,6 +253,7 @@ export default function KundeDetail() {
       .then(([k, j]) => {
         setKunde(k.kunde);
         setAvv(k.avv || null);
+        setDuplikatVon(k.duplikat_von_kunde || null);
         setWerbebudgetEmpf(k.werbebudget_empfehlung || null);
         setJobs(j.jobs || []);
         setFarben({
@@ -566,6 +569,7 @@ export default function KundeDetail() {
         </div>
       )}
 
+      <DuplikatHinweis kunde={kunde} von={duplikatVon} />
       <div className="kunde-head">
         <div style={{ position: 'relative' }}>
           <button

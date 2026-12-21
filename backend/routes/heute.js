@@ -26,6 +26,21 @@ async function ladeTodos(email) {
   return data || [];
 }
 
+// Kunden, die bei der Angebotsannahme als mögliches Duplikat markiert wurden.
+async function ladeKundenDuplikate() {
+  const { data, error } = await supabase.from('talentone_kunden')
+    .select('id, firmenname, created_at, duplikat_von, duplikat_grund')
+    .not('duplikat_von', 'is', null).order('created_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  if (!data?.length) return [];
+  const { data: orig } = await supabase.from('talentone_kunden')
+    .select('id, firmenname').in('id', [...new Set(data.map(k => k.duplikat_von))]);
+  return data.map(k => ({
+    id: k.id, firmenname: k.firmenname, angelegt_am: k.created_at, grund: k.duplikat_grund,
+    von: (orig || []).find(o => o.id === k.duplikat_von) || { id: k.duplikat_von, firmenname: null },
+  }));
+}
+
 // GET /api/heute?refresh=1
 router.get('/', async (req, res) => {
   const email = req.user?.email || 'unknown';
@@ -39,14 +54,15 @@ router.get('/', async (req, res) => {
       data = await buildHeute({ userEmail: email });
       _cache.set(email, { ts: Date.now(), data });
     }
-    const [erledigt_keys, todos, liegenbleiber] = await Promise.all([
+    const [erledigt_keys, todos, liegenbleiber, duplikate] = await Promise.all([
       ladeErledigt(email), ladeTodos(email),
       // Live (nicht im 5-Min-Cache): Pause/neue Runde soll sofort wirken.
       berechneLiegenbleiber().catch(e => { console.warn('[heute] liegenbleiber:', e.message); return []; }),
+      ladeKundenDuplikate().catch(e => { console.warn('[heute] duplikate:', e.message); return []; }),
     ]);
     res.json({
       ...data,
-      liegenbleiber,
+      liegenbleiber, duplikate,
       cached: !refresh && !!cached && data === cached?.data,
       cache_alter_sekunden: cached ? Math.round((Date.now() - cached.ts) / 1000) : 0,
       erledigt_keys, todos,
@@ -61,6 +77,15 @@ router.get('/', async (req, res) => {
 router.get('/liegenbleiber/bericht', async (_req, res) => {
   try { res.json(await runLiegenbleiber({ trocken: true })); }
   catch (err) { console.error('[heute/liegenbleiber]', err.message); res.status(500).json({ error: err.message }); }
+});
+
+/* Mögliches Kunden-Duplikat geprüft: kein Duplikat → Markierung entfernen. */
+router.post('/duplikate/:kundeId/kein-duplikat', async (req, res) => {
+  const { data, error } = await supabase.from('talentone_kunden')
+    .update({ duplikat_von: null, duplikat_grund: null }).eq('id', req.params.kundeId).select('id').maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Kunde nicht gefunden.' });
+  res.json({ ok: true });
 });
 
 /* ───── „Erledigt heute ausblenden" (pro Nutzer + Tag) ───── */

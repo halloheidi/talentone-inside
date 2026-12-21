@@ -5,6 +5,7 @@ import { api } from '../../lib/api.js';
 import { FreigabeBadge, istGesperrt } from '../../components/FreigabeBadge.jsx';
 import { MitarbeiterStimmenVorschlag } from '../../components/MitarbeiterStimmen.jsx';
 import { EigeneAnzeige, EigeneAnzeigeBearbeiten } from '../../components/EigeneAnzeige.jsx';
+import { KonzeptNachbau, KonzeptPruefung } from '../../components/KonzeptNachbau.jsx';
 
 // Fängt Renderfehler eines Wizard-Schritts ab, damit nie eine stille weiße Seite
 // stehen bleibt (Grund wird angezeigt + „Erneut laden"). `key={step}` am Aufruf
@@ -260,6 +261,7 @@ export default function JobCreativesV2() {
               { k: 'ki_motiv', l: '✨ Komplett neues KI-Bild', sub: 'Ganze Szene wird generiert — für Kunden ohne brauchbare Fotos.' },
               { k: 'ohne_bild', l: '▭ Nur Text-Overlay (PNG für Canva)', sub: 'Transparente Text-Ebene zum Drüberlegen in Canva — Foto bleibt lokal, keine KI-Verarbeitung (geeignet bei fehlender KI-Einwilligung).' },
               { k: 'eigene_anzeige', l: '🖋️ Eigene Anzeige (Foto + Typografie)', sub: 'Keine KI-Szene: Ausgangslage prüfen, Assistent entwirft 4 Motive, Vorlagen Foto oben / Nur Typo / Kacheln in allen 3 Formaten.' },
+              { k: 'konzept', l: '♻️ Konzept nachbauen', sub: 'Referenzbild vom Kunden oder aus einem früheren Entwurf: gleiche Komposition und gleicher Stil, nur die Texte ändern sich.' },
             ].map(o => (
               <button key={o.k} type="button" onClick={() => { setBildquelle(o.k); setGestaltung(null); }}
                 style={{ flex: '1 1 220px', padding: '14px', borderRadius: 10, cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column',
@@ -288,6 +290,8 @@ export default function JobCreativesV2() {
           )}
           {bildquelle === 'eigene_anzeige' ? (
             <div style={{ marginTop: 16 }}><EigeneAnzeige job={job} onRendered={ladeResults} /></div>
+          ) : bildquelle === 'konzept' ? (
+            <div style={{ marginTop: 16 }}><KonzeptNachbau job={job} fotos={nutzbareFotos} onFertig={ladeResults} /></div>
           ) : (
           <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
             <button className="btn-primary" disabled={!canStep2} onClick={() => setStep(2)}>Weiter →</button>
@@ -429,9 +433,10 @@ export default function JobCreativesV2() {
               <a href={c.bild_url} target="_blank" rel="noreferrer" style={{ display: 'block' }}>
                 {c.typ === 'video' ? <video src={c.bild_url} style={{ width: '100%', display: 'block' }} muted /> : <img src={c.bild_url} alt="" style={{ width: '100%', display: 'block' }} />}
               </a>
+              <KonzeptPruefung creative={c} />
               {c.enthaelt_ki_personen && <span style={{ position: 'absolute', top: 4, left: 4, background: '#fff7e6', color: '#8a5a00', fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4 }} title="Enthält generische KI-Personen">🤖 KI-Personen</span>}
               {c.typ === 'video' && <span style={{ position: 'absolute', top: 4, right: 4, background: '#1b3f80', color: '#fff', fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4 }}>Story-Video</span>}
-              {c.render_spec?.kind === 'eigene_anzeige' && c.render_spec?.freigabe_fehlt && <span style={{ position: 'absolute', top: 4, right: 4, background: '#dc2626', color: '#fff', fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4 }} title="Foto ohne Freigabe: wird weder per Entwurfsmail noch im Portal versendet">Freigabe fehlt · nicht versendbar</span>}
+              {['eigene_anzeige', 'konzept'].includes(c.render_spec?.kind) && c.render_spec?.freigabe_fehlt && <span style={{ position: 'absolute', top: 4, right: 4, background: '#dc2626', color: '#fff', fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4 }} title="Foto ohne Freigabe: wird weder per Entwurfsmail noch im Portal versendet">Freigabe fehlt · nicht versendbar</span>}
               {c.render_spec?.kind === 'eigene_anzeige' && (
                 <button type="button" className="btn-ghost btn-sm" style={{ width: '100%', borderTop: '1px solid var(--line)', borderRadius: 0 }} onClick={() => setEaBearbeiten(c)}>✍️ Texte ändern</button>
               )}

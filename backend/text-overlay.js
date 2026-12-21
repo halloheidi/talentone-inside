@@ -525,6 +525,34 @@ export async function renderEigeneAnzeige({ vorlage, format = 'quadrat', motiv, 
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>${FONT_FACE_CSS}${ARCHIVO_TEXT_FACE_CSS}*{margin:0;padding:0;box-sizing:border-box;}</style></head>
   <body style="width:${dims.w}px;height:${dims.h}px;position:relative;overflow:hidden;background:#fff">${inner}${banner}</body></html>`;
 
+  return htmlZuPng(html, dims, eaAutofit);
+}
+
+/**
+ * Fußzeile für „Konzept nachbauen“: Titel, Zeile „Kunde · Ort · CTA“, Logo auf Platte rechts.
+ * hoehe darf größer als textHoehe sein (Story: Rest ist Schutzzone in Leistenfarbe).
+ */
+export async function renderKonzeptFuss({ breite, hoehe, textHoehe, titel, zeile, grund, zeilenFarbe, logoUri = null, logoGrund = '#ffffff' }) {
+  // Lange Titel zweizeilig statt winzig: der Titel bleibt größer als die Zeile darunter.
+  const lang = String(titel || '').length > 42;
+  const t = Math.round(textHoehe * (lang ? 0.225 : 0.27)), z = Math.round(textHoehe * 0.21), platte = Math.round(textHoehe * 0.68);
+  const titelHtml = eaEsc(titel).replace(/\((?:m|w|d|x|gn)(?:\/(?:m|w|d|x|gn))+\)/i, x => `<span style="font-size:0.72em;font-weight:500">${x}</span>`);
+  const zeileStil = `font-family:${FONT_STACK.text};white-space:nowrap;overflow:hidden;width:100%;line-height:1.25`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>${FONT_FACE_CSS}${ARCHIVO_TEXT_FACE_CSS}*{margin:0;padding:0;box-sizing:border-box;}</style></head>
+  <body style="width:${breite}px;height:${hoehe}px;background:${grund};overflow:hidden">
+    <div style="height:${textHoehe}px;padding:0 48px;display:flex;align-items:center;gap:32px">
+      <div style="flex:1;min-width:0">
+        <div data-ea-fit ${lang ? `data-maxh="${Math.round(t * 2.4)}"` : ''} style="${zeileStil};font-weight:700;font-size:${t}px;color:#fff${lang ? ';white-space:normal;line-height:1.15' : ''}">${titelHtml}</div>
+        <div data-ea-fit style="${zeileStil};font-weight:600;font-size:${z}px;color:${zeilenFarbe};margin-top:${Math.round(textHoehe * 0.04)}px">${eaEsc(zeile)}</div>
+      </div>
+      ${logoUri ? `<div style="flex:none;height:${platte}px;min-width:${platte}px;max-width:${platte * 2.2}px;background:${logoGrund};border-radius:${Math.round(platte * 0.16)}px;padding:${Math.round(platte * 0.13)}px;display:flex;align-items:center;justify-content:center">
+        <img src="${logoUri}" style="max-height:100%;max-width:100%;object-fit:contain;display:block"></div>` : ''}
+    </div>
+  </body></html>`;
+  return htmlZuPng(html, { w: breite, h: hoehe }, eaAutofit);
+}
+
+async function htmlZuPng(html, dims, nachLaden) {
   const puppeteer = (await import('puppeteer')).default;
   for (let versuch = 1; ; versuch++) {
     const browser = await puppeteer.launch({
@@ -537,7 +565,7 @@ export async function renderEigeneAnzeige({ vorlage, format = 'quadrat', motiv, 
       await page.setViewport({ width: dims.w, height: dims.h, deviceScaleFactor: 1 });
       await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
       await page.evaluate(() => document.fonts && document.fonts.ready);
-      await page.evaluate(eaAutofit);
+      await page.evaluate(nachLaden);
       const png = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: dims.w, height: dims.h } });
       return Buffer.from(png);
     } catch (err) {

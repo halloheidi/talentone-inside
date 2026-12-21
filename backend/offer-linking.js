@@ -4,6 +4,7 @@
 // Nachzuordnung (verwaiste Angebote finden + verknüpfen).
 
 import { supabase } from './supabase.js';
+import { findeBestandskunde } from './kunden-dublette.js';
 
 /**
  * Ermittelt die interne talentone_kunden.id für ein Angebot.
@@ -50,7 +51,7 @@ export async function resolveKundeIdForOffer({ customer_id, easybill_customer_id
  * @param {string} p.brand     'talentone' | 'nowag_wirth'
  * @returns {Promise<object>} die angelegte Kunden-Row
  */
-export async function createKundeFromSnapshot({ snapshot, brand, anredeForm, closeLeadId } = {}) {
+export async function createKundeFromSnapshot({ snapshot, brand, anredeForm, closeLeadId, duplikatVon, duplikatGrund } = {}) {
   const snap = snapshot || {};
   const firmenname = String(snap.company_name || snap.firmenname || '').trim();
   if (!firmenname) throw new Error('Firmenname fehlt im Angebot.');
@@ -73,12 +74,56 @@ export async function createKundeFromSnapshot({ snapshot, brand, anredeForm, clo
     status: 'wartend',       // Constraint: wartend|aktiv (NICHT 'vorbereitung'/'interessent')
     anrede_form: anrede,     // Constraint: du|sie (klein)
     ...(closeLeadId ? { close_lead_id: String(closeLeadId) } : {}),
+    ...(duplikatVon ? { duplikat_von: duplikatVon, duplikat_grund: duplikatGrund || null } : {}),
   };
 
   const { data: kunde, error } = await supabase
     .from('talentone_kunden').insert(kundeData).select().single();
   if (error) throw new Error(error.message);
   return kunde;
+}
+
+/**
+ * Kunde für ein Angebot ohne Zuordnung: erst Bestand prüfen, dann anlegen.
+ * Sicherer Treffer → bestehender Kunde. Unsicher → neuer Kunde mit Markierung
+ * „mögliches Duplikat von …" (Kachel auf /heute). Wirft bei Fehler: ohne
+ * gelungene Prüfung wird kein Kunde angelegt.
+ *
+ * @returns {Promise<{kunde:object, neu:boolean, hinweis:string|null}>}
+ */
+export async function kundeFuerAngebot({ snapshot, brand, anredeForm, closeLeadId, easybillCustomerId } = {}) {
+  const snap = snapshot || {};
+  const emails = [snap.email];
+  if (easybillCustomerId) {
+    const { data: ebc } = await supabase.from('talentone_easybill_customers')
+      .select('email').eq('easybill_id', String(easybillCustomerId)).maybeSingle();
+    emails.push(ebc?.email);
+  }
+  const { data: kunden, error } = await supabase.from('talentone_kunden')
+    .select('id, firmenname, email, website_url, website_domain, plz, close_lead_id, archiviert');
+  if (error) throw new Error(`Dublettenprüfung: ${error.message}`);
+
+  const treffer = findeBestandskunde({
+    firmenname: snap.company_name || snap.firmenname,
+    emails: emails.filter(Boolean), plz: snap.zip_code, closeLeadId,
+  }, kunden);
+
+  if (treffer?.stufe === 'sicher') {
+    return {
+      kunde: treffer.kunde, neu: false,
+      hinweis: `Angebot an bestehenden Kunden „${treffer.kunde.firmenname}“ angehängt (${treffer.grund}).`,
+    };
+  }
+  const kunde = await createKundeFromSnapshot({
+    snapshot, brand, anredeForm, closeLeadId,
+    duplikatVon: treffer?.kunde.id, duplikatGrund: treffer?.grund,
+  });
+  return {
+    kunde, neu: true,
+    hinweis: treffer
+      ? `Neuer Kunde angelegt, mögliches Duplikat von „${treffer.kunde.firmenname || 'ohne Namen'}“ (${treffer.grund}). Bitte prüfen.`
+      : null,
+  };
 }
 
 /**

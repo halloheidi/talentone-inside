@@ -15,7 +15,7 @@ import { sendAngebotMail, sendAuftragMail } from '../mail.js';
 import { addNote as closeAddNote, fetchLeadActivities, searchLeads, findLead } from '../close.js';
 import { buildEckdatenBlock } from '../mail-eckdaten.js';
 import { ensureProjektForOffer } from '../auftrag-automation.js';
-import { resolveKundeIdForOffer, linkOfferToKunde, createKundeFromSnapshot } from '../offer-linking.js';
+import { resolveKundeIdForOffer, linkOfferToKunde, kundeFuerAngebot } from '../offer-linking.js';
 import { generateOfferDraft, refineOfferDraft, classifyCloseEntries, generateOfferMail } from '../offer-ki.js';
 
 // offer.brand ('talentone'|'nowag_wirth') → Agentur-Key für Branding/Public-URL.
@@ -551,7 +551,7 @@ router.get('/resolve-kunde', async (req, res) => {
 router.get('/', async (req, res) => {
   let q = supabase
     .from('talentone_offers')
-    .select('id, brand, customer_id, easybill_customer_id, customer_snapshot, status, setup_total, monthly_total, first_month_total, ad_budget_monthly, vat_rate, easybill_document_id, easybill_order_document_id, easybill_pdf_url, accepted_at, created_at, created_by, sent_at, sent_to, order_sent_at, order_sent_to, campaign_started_at, billing_ended_at, billing_paused_at, billing_pause_reason, billing_external_at, billing_external_note, billing_external_by, guarantee_type, guarantee_period_days, guarantee_applications_count, guarantee_note, hires_target, service_waived_override, decline_note, declined_at, discount_type, discount_value, werbebudget_modus, tagesbudget_empfehlung, werbebudget_hinweis, erstellt_via, annahme_token, geoeffnet_am, angenommen_von, angenommen_funktion, rueckfrage_am, gueltig_bis')
+    .select('id, brand, customer_id, easybill_customer_id, customer_snapshot, status, setup_total, monthly_total, first_month_total, ad_budget_monthly, vat_rate, easybill_document_id, easybill_order_document_id, easybill_pdf_url, accepted_at, created_at, created_by, sent_at, sent_to, order_sent_at, order_sent_to, campaign_started_at, billing_ended_at, billing_paused_at, billing_pause_reason, billing_external_at, billing_external_note, billing_external_by, guarantee_type, guarantee_period_days, guarantee_applications_count, guarantee_note, hires_target, service_waived_override, decline_note, declined_at, discount_type, discount_value, werbebudget_modus, tagesbudget_empfehlung, werbebudget_hinweis, erstellt_via, annahme_token, geoeffnet_am, angenommen_von, angenommen_funktion, rueckfrage_am, gueltig_bis, kunden_hinweis')
     .order('created_at', { ascending: false });
   if (req.query.brand)  q = q.eq('brand', req.query.brand);
   if (req.query.status) q = q.eq('status', req.query.status);
@@ -999,11 +999,15 @@ router.post('/', async (req, res) => {
     // "Kunde auch im Tool anlegen": nur wenn noch kein interner Kunde existiert.
     // Fehler werden NIE stillschweigend geschluckt — der Grund geht als
     // kunde_warnung zurück, das Angebot wird trotzdem gespeichert.
-    let kundeWarnung = null;
+    let kundeWarnung = null, kundeHinweis = null;
     if (!resolvedCustomerId && b.also_in_tool === true) {
       try {
-        const neu = await createKundeFromSnapshot({ snapshot: b.customer_snapshot, brand: b.brand });
-        resolvedCustomerId = neu.id;
+        const { kunde, hinweis } = await kundeFuerAngebot({
+          snapshot: b.customer_snapshot, brand: b.brand,
+          closeLeadId: b.close_lead_id, easybillCustomerId: b.easybill_customer_id,
+        });
+        resolvedCustomerId = kunde.id;
+        kundeHinweis = hinweis;
       } catch (kErr) {
         kundeWarnung = `Kunde konnte nicht angelegt werden: ${kErr.message}`;
         console.warn('[offers/create kunde-anlegen]', kErr.message);
@@ -1035,6 +1039,7 @@ router.post('/', async (req, res) => {
       werbebudget_modus:           werbebudgetModus,
       tagesbudget_empfehlung:      tagesbudget,
       created_by:                  req.user?.email || null,
+      ...(kundeHinweis ? { kunden_hinweis: kundeHinweis } : {}),
     };
     // KI-Variante: einleitung/leistungsbeschreibung/vertrag/offene_punkte/ki_*
     // additiv übernehmen (Baukasten schickt nichts davon → unverändert).
@@ -1424,11 +1429,15 @@ router.post('/:id/create-easybill-order', async (req, res) => {
     }
 
     // Projekt-Card auto-anlegen (idempotent)
-    ensureProjektForOffer(updated)
-      .then(res => { if (res.created) console.log(`[offers/create-easybill-order] Projekt ${res.projekt.id} angelegt`); })
-      .catch(err => console.warn('[offers/create-easybill-order projekt-automation]', err.message));
+    let kundeHinweis = null;
+    try {
+      const r = await ensureProjektForOffer(updated);
+      kundeHinweis = r.kunde_hinweis;
+      if (r.projekt?.kunde_id) updated.customer_id = r.projekt.kunde_id;
+      if (r.created) console.log(`[offers/create-easybill-order] Projekt ${r.projekt.id} angelegt`);
+    } catch (err) { console.warn('[offers/create-easybill-order projekt-automation]', err.message); }
 
-    res.status(201).json({ offer: updated, easybill: { id: document.id, number: document.number } });
+    res.status(201).json({ offer: updated, easybill: { id: document.id, number: document.number }, kunde_hinweis: kundeHinweis });
   } catch (err) {
     console.error('[offers/create-easybill-order]', err.message);
     res.status(500).json({ error: err.message });
@@ -1462,11 +1471,15 @@ router.post('/:id/mark-accepted', async (req, res) => {
       closeAddNote({ leadId: updated.close_lead_id, note: `✅ Angebot manuell als angenommen markiert: ${brandLabel} — Monat 1: ${monat1}` })
         .catch(err => console.warn('[offers/mark-accepted close-note]', err.message));
     }
-    ensureProjektForOffer(updated)
-      .then(r => { if (r.created) console.log(`[offers/mark-accepted] Projekt ${r.projekt.id} angelegt`); })
-      .catch(err => console.warn('[offers/mark-accepted projekt-automation]', err.message));
+    let kundeHinweis = null;
+    try {
+      const r = await ensureProjektForOffer(updated);
+      kundeHinweis = r.kunde_hinweis;
+      if (r.projekt?.kunde_id) updated.customer_id = r.projekt.kunde_id;
+      if (r.created) console.log(`[offers/mark-accepted] Projekt ${r.projekt.id} angelegt`);
+    } catch (err) { console.warn('[offers/mark-accepted projekt-automation]', err.message); }
 
-    res.json({ offer: updated });
+    res.json({ offer: updated, kunde_hinweis: kundeHinweis });
   } catch (err) {
     console.error('[offers/mark-accepted]', err.message);
     res.status(500).json({ error: err.message });
