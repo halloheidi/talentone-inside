@@ -12,7 +12,7 @@
 //     still, danach zählen nur Werktage NACH dem Pausenende.
 
 import { supabase } from './supabase.js';
-import { berlinZeit, feiertagssperre } from './zeitplan.js';
+import { berlinZeit, feiertagssperre, protokolliereLauf } from './zeitplan.js';
 import {
   STUFEN, STATUS_VORBEREITUNG, LIVE_FENSTER_TAGE, CHECKLISTE_KRITISCH,
   EMPFAENGER_SETTING, EMPFAENGER_DEFAULT, BETREFF_ESKALATION_PREFIX,
@@ -467,9 +467,11 @@ export function startLiegenbleiberScheduler() {
     const tag = berlinTag(jetzt);
     if (stunde < LAUF_STUNDE || _letzterLaufTag === tag) return;
     _letzterLaufTag = tag;
-    runLiegenbleiber()
-      .then(r => console.log(`[liegenbleiber] ${r.liste.length} liegen, ${r.aktionen.filter(a => a.ergebnis === 'gesendet').length} Mails`))
-      .catch(e => console.error('[liegenbleiber]', e.message));
+    protokolliereLauf('liegenbleiber', async () => {
+      const r = await runLiegenbleiber();
+      console.log(`[liegenbleiber] ${r.liste.length} liegen, ${r.aktionen.filter(a => a.ergebnis === 'gesendet').length} Mails`);
+      return r;
+    });
   };
   setTimeout(() => { check(); setInterval(check, 15 * 60 * 1000); }, 240 * 1000);
   console.log(`[liegenbleiber] Scheduler aktiv (täglich ab ${LAUF_STUNDE}:00 Berlin).`);

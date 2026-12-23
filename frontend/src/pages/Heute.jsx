@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef, useLayoutEffect } from 'react';
 import { LiegtKachel } from '../components/Liegenbleiber.jsx';
+import { ZeitplanKachel } from '../components/Zeitplaene.jsx';
 import { DuplikatKachel } from '../components/KundenDuplikat.jsx';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api.js';
@@ -322,6 +323,8 @@ export default function Heute() {
         <LiegtKachel items={data?.liegenbleiber} onAbgebrochen={(id) => setData(d => ({ ...d, liegenbleiber: (d?.liegenbleiber || []).filter(x => x.job_id !== id) }))} />
 
         <DuplikatKachel items={data?.duplikate} onErledigt={(id) => setData(d => ({ ...d, duplikate: (d?.duplikate || []).filter(x => x.id !== id) }))} />
+
+        {data && <ZeitplanKachel daten={data.zeitplaene} />}
 
         {/* Festes Kachelraster */}
         <HeuteLaeufe />

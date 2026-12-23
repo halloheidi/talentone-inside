@@ -43,7 +43,7 @@ test('jeder Zeitplan trifft bei Stundentakt genau einmal je Tag bzw. Woche', () 
     for (const [name, plan] of Object.entries(ZEITPLAENE)) {
       let n = 0;
       for (let h = 0; h < 7 * 24; h++) if (imZeitfenster(plan, new Date(+d(start) + h * 3600000))) n++;
-      assert.equal(n, plan.wochentag ? 1 : 7, `${name} ab ${start}`);
+      assert.equal(n, (plan.monatstag || plan.wochentag) ? 1 : 7, `${name} ab ${start}`);
     }
   }
 });
@@ -78,8 +78,9 @@ test('kein Backend-Modul nutzt mehr die alte Stundenprüfung, jeder Zeitplan hat
   const quellen = readdirSync(dir).filter(f => f.endsWith('.js') && f !== 'zeitplan.js')
     .map(f => [f, readFileSync(new URL(f, dir), 'utf8')]);
   for (const [f, s] of quellen) assert.doesNotMatch(s, /Number\([^;\n]*toLocaleString\('de-DE', \{ hour/, f);
-  for (const name of Object.keys(ZEITPLAENE)) {
-    assert.equal(quellen.filter(([, s]) => s.includes(`sollStarten('${name}'`)).length, 1, name);
+  for (const [name, plan] of Object.entries(ZEITPLAENE)) {
+    const aufruf = plan.ohneFreigabe ? 'protokolliereLauf' : 'starteLauf';
+    assert.equal(quellen.filter(([, s]) => s.includes(`${aufruf}('${name}'`)).length, 1, name);
   }
 });
 

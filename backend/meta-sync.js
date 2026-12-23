@@ -9,7 +9,7 @@
 // (Leerzeichen in .env-Werten crashen sonst / verfälschen den Header).
 
 import { supabase } from './supabase.js';
-import { sollStarten } from './zeitplan.js';
+import { starteLauf } from './zeitplan.js';
 import { getNotificationRecipients } from './mail.js';
 import { laufphasenAktualisieren } from './meta-laufphasen.js';
 
@@ -770,14 +770,10 @@ export async function braucheBackfill() {
 export function startMetaSyncScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS = 340 * 1000;
-  const check = async () => {
-    if (!(await sollStarten('meta_sync'))) return;
-    if (!(await getMetaToken())) return; // dormant
-    const backfill = await braucheBackfill();
-    syncMetaKampagnen({ backfill }).catch(err => console.error('[meta-sync]', err.message));
-  };
+  const check = () => starteLauf('meta_sync', async () => syncMetaKampagnen({ backfill: await braucheBackfill() }));
   // Selbstheilung: beim Start einmal prüfen, ob die Insights veraltet sind (>2 Tage).
   // Verhindert lange Lücken, wenn das 05:00-Fenster durch Deploys/Neustarts verpasst wird.
+  // Zählt bewusst nicht als Lauf: Er hat monatelang verdeckt, dass der Zeitplan nie griff.
   const catchUp = async () => {
     try {
       if (!(await getMetaToken())) return; // dormant

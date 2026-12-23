@@ -11,7 +11,7 @@
 // „rechnungserinnerung" und ruht während der Feiertagssperre.
 
 import { supabase } from './supabase.js';
-import { sollStarten, istFreigegeben, feiertagssperre } from './zeitplan.js';
+import { starteLauf, istFreigegeben, feiertagssperre } from './zeitplan.js';
 import { sendErinnerungsMail } from './mail.js';
 
 const EUR = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
@@ -135,10 +135,7 @@ export function startReminderScheduler() {
     console.warn('[reminder] EASYBILL_API_KEY nicht gesetzt — Scheduler nicht gestartet.');
     return;
   }
-  const check = async () => {
-    if (!(await sollStarten('rechnungserinnerung'))) return;
-    runReminderRound().catch(err => console.error('[reminder]', err.message));
-  };
+  const check = () => starteLauf('rechnungserinnerung', () => runReminderRound());
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);
   console.log('[reminder] Scheduler aktiv (täglich 09:00 Berlin).');
 }

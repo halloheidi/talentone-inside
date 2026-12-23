@@ -3,7 +3,7 @@
 // Review, gesteuert ueber talentone_reviews.reminder_intern_gesendet_at.
 
 import { supabase } from './supabase.js';
-import { sollStarten } from './zeitplan.js';
+import { starteLauf } from './zeitplan.js';
 import { sendTeamAlertMail } from './mail.js';
 
 let running = false;
@@ -18,7 +18,7 @@ async function fetchCandidates() {
   // 7-Tage-Mechanismus). typ 'entwurf_runde_N' → kontext 'entwurf', 'update_runde_N'
   // → kontext 'update'.
   const seit = new Date(Date.now() - SCHWELLE_TAGE * 86400000).toISOString();
-  const { data: versand } = await supabase
+  const { data: versand, error } = await supabase
     .from('talentone_versand')
     .select('id, job_id, typ, created_at, empfaenger')
     // Entwurfs-Runden übernimmt seit 12/2026 der Liegenbleiber-Wächter (Stufe b:
@@ -26,6 +26,7 @@ async function fetchCandidates() {
     .like('typ', 'update_runde_%')
     .lt('created_at', seit)
     .order('created_at', { ascending: false });
+  if (error) throw new Error(error.message);
   if (!versand?.length) return [];
 
   // Pro Job UND Kontext: nur der jüngste Versand ist relevant.
@@ -137,10 +138,7 @@ export function getEntwurfsReminderStatus() {
 export function startEntwurfsReminderScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS  = 210 * 1000;
-  const check = async () => {
-    if (!(await sollStarten('update_erinnerung'))) return;
-    runEntwurfsReminderRound().catch(err => console.error('[entwurfs-reminder]', err.message));
-  };
+  const check = () => starteLauf('update_erinnerung', () => runEntwurfsReminderRound());
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);
   console.log('[entwurfs-reminder] Scheduler aktiv (täglich 09:00 Berlin).');
 }

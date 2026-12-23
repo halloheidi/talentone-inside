@@ -5,7 +5,7 @@
 // Wird SEPARAT vom weekly-close-summary (08:00 Berlin) verschickt.
 
 import { supabase } from './supabase.js';
-import { sollStarten } from './zeitplan.js';
+import { starteLauf } from './zeitplan.js';
 import { getNotificationRecipients } from './mail.js';
 
 const RESEND_API = 'https://api.resend.com/emails';
@@ -28,37 +28,44 @@ function kwFor(date) {
   return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
 }
 
+// Datenbankfehler nicht als „keine Daten" durchwinken: Der Lauf soll scheitern und auffallen.
+async function daten(abfrage) {
+  const { data, error } = await abfrage;
+  if (error) throw new Error(`Datenbank: ${error.message}`);
+  return data || [];
+}
+
 async function collectRows() {
   const now = new Date();
   const seit7 = new Date(now.getTime() - 7 * 86400000).toISOString();
   const seit14 = new Date(now.getTime() - 14 * 86400000).toISOString();
 
   // Live-Projekte + alle Kunden mit Bewerbungen der letzten 14 Tage
-  const { data: liveProjekte = [] } = await supabase.from('talentone_projekte')
-    .select('id, kunde_id, projekt, status, start_phase1, live_seit')
-    .eq('status', 'live');
+  const liveProjekte = await daten(supabase.from('talentone_projekte')
+    .select('id, kunde_id, projekt, status, start_phase1, live_termin')
+    .eq('status', 'live'));
 
-  const { data: recentB = [] } = await supabase.from('talentone_bewerbungen')
+  const recentB = await daten(supabase.from('talentone_bewerbungen')
     .select('id, job_id, ko_kriterium, created_at')
-    .gte('created_at', seit14);
+    .gte('created_at', seit14));
 
   let jobsMitB = new Set(recentB.map(b => b.job_id));
   let kundeIds = new Set(liveProjekte.map(p => p.kunde_id).filter(Boolean));
   if (jobsMitB.size) {
-    const { data: jobs = [] } = await supabase.from('talentone_jobs')
-      .select('id, kunde_id').in('id', Array.from(jobsMitB));
+    const jobs = await daten(supabase.from('talentone_jobs')
+      .select('id, kunde_id').in('id', Array.from(jobsMitB)));
     for (const j of jobs) kundeIds.add(j.kunde_id);
   }
 
   kundeIds = Array.from(kundeIds);
   if (!kundeIds.length) return { rows: [], totalWoche: 0, deltaWoche: 0 };
 
-  const { data: kunden = [] } = await supabase.from('talentone_kunden')
-    .select('id, firmenname, agentur').in('id', kundeIds);
+  const kunden = await daten(supabase.from('talentone_kunden')
+    .select('id, firmenname, agentur').in('id', kundeIds));
   const kById = Object.fromEntries(kunden.map(k => [k.id, k]));
 
-  const { data: allJobs = [] } = await supabase.from('talentone_jobs')
-    .select('id, kunde_id, stelle, bewerbungen_token').in('kunde_id', kundeIds);
+  const allJobs = await daten(supabase.from('talentone_jobs')
+    .select('id, kunde_id, stelle, bewerbungen_token').in('kunde_id', kundeIds));
 
   const rows = [];
   let totalWoche = 0;
@@ -72,8 +79,8 @@ async function collectRows() {
     const jobIds = jobs.map(j => j.id);
     const projekt = liveProjekte.find(p => p.kunde_id === kId);
 
-    const { data: bAll = [] } = await supabase.from('talentone_bewerbungen')
-      .select('id, job_id, ko_kriterium, created_at').in('job_id', jobIds);
+    const bAll = await daten(supabase.from('talentone_bewerbungen')
+      .select('id, job_id, ko_kriterium, created_at').in('job_id', jobIds));
 
     const woche = bAll.filter(b => b.created_at >= seit7);
     const vorwoche = bAll.filter(b => b.created_at >= seit14 && b.created_at < seit7);
@@ -88,7 +95,7 @@ async function collectRows() {
 
     let tagX = null;
     if (projekt) {
-      const start = projekt.start_phase1 || projekt.live_seit;
+      const start = projekt.start_phase1 || projekt.live_termin;
       if (start) tagX = Math.floor((now.getTime() - new Date(start).getTime()) / 86400000);
     }
     // Primaeren Job auswaehlen (mit den meisten Bewerbungen diese Woche)
@@ -217,10 +224,7 @@ export function getWeeklyBewerbungsReportStatus() {
 export function startWeeklyBewerbungsReportScheduler() {
   const CHECK_MS = 15 * 60 * 1000;   // alle 15 Min pruefen — sonst verpasst
   const INIT_MS  = 280 * 1000;
-  const check = async () => {
-    if (!(await sollStarten('wochenbericht'))) return;
-    runWeeklyBewerbungsReport().catch(err => console.error('[weekly-bewerbungs-report]', err.message));
-  };
+  const check = () => starteLauf('wochenbericht', () => runWeeklyBewerbungsReport());
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);
   console.log('[weekly-bewerbungs-report] Scheduler aktiv (montags 07:30 Berlin).');
 }

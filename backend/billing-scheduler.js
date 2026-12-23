@@ -11,7 +11,7 @@
 // bei Bedarf den Skip-Log.
 
 import { supabase } from './supabase.js';
-import { sollStarten } from './zeitplan.js';
+import { starteLauf } from './zeitplan.js';
 import { runMonthlyBillingForOffer } from './invoice-service.js';
 
 const BILLING_TRIGGER_DAY = Number(process.env.BILLING_TRIGGER_DAY || 25);
@@ -89,9 +89,7 @@ export function startBillingScheduler() {
   }
   const check = async () => {
     const now = new Date();
-    if (!(await sollStarten('monatsrechnungen', now))) return;
-    runMonthlyBillingRound({ today: now })
-      .catch(err => console.error('[billing-cron]', err.message));
+    await starteLauf('monatsrechnungen', () => runMonthlyBillingRound({ today: now }), now);
   };
   setTimeout(() => {
     check();

@@ -6,7 +6,7 @@
 // je Lauf (überschaubare Menge), idempotent per easybill_document_id.
 
 import { supabase } from './supabase.js';
-import { sollStarten } from './zeitplan.js';
+import { starteLauf } from './zeitplan.js';
 import { listCustomers, listDocuments } from './easybill.js';
 import { getTask, getCloseKey } from './close.js';
 
@@ -230,10 +230,7 @@ export function startBestandskundenScheduler() {
   }
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS = 300 * 1000;
-  const check = async () => {
-    if (!(await sollStarten('bestandskunden_sync'))) return;
-    runBestandskundenSync().catch(err => console.error('[bk-sync]', err.message));
-  };
+  const check = () => starteLauf('bestandskunden_sync', () => runBestandskundenSync());
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);
   console.log('[bk-sync] Scheduler aktiv (täglich 03:00 Berlin).');
 }

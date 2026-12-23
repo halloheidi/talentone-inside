@@ -3,7 +3,7 @@
 //   "📊 Wochenupdate: bisher X Bewerbungen ([Y] diese Woche), Z qualifiziert."
 
 import { supabase } from './supabase.js';
-import { sollStarten } from './zeitplan.js';
+import { starteLauf } from './zeitplan.js';
 import { notifyKunde } from './close.js';
 
 let running = false;
@@ -88,10 +88,7 @@ export function getWeeklyCloseSummaryStatus() {
 export function startWeeklyCloseSummaryScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS  = 240 * 1000;
-  const check = async () => {
-    if (!(await sollStarten('close_wochennotiz'))) return;
-    runWeeklyCloseSummary().catch(err => console.error('[weekly-close-summary]', err.message));
-  };
+  const check = () => starteLauf('close_wochennotiz', () => runWeeklyCloseSummary());
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);
   console.log('[weekly-close-summary] Scheduler aktiv (montags 08:00 Berlin).');
 }

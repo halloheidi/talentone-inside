@@ -10,7 +10,7 @@
 // ohne je doppelt zu senden.
 
 import { supabase } from './supabase.js';
-import { sollStarten } from './zeitplan.js';
+import { starteLauf } from './zeitplan.js';
 import { aktuellePhaseInfo } from './meta-laufphasen.js';
 import { garantieStatus } from './meta-metriken.js';
 
@@ -56,19 +56,21 @@ export async function ermittleFaelligeKampagnen(today = new Date(), nurProjektId
   today.setHours(12, 0, 0, 0); // Mittag → keine DST-/Zeitzonen-Grenzfälle bei Tagesdiff
 
   // Verknüpfte Jobs (projekt_id gesetzt) → Projekt-IDs + erster Job je Projekt (für Direktlink).
-  const { data: jobs } = await supabase.from('talentone_jobs')
+  const { data: jobs, error: jobFehler } = await supabase.from('talentone_jobs')
     .select('id, stelle, kunde_id, projekt_id').not('projekt_id', 'is', null);
+  if (jobFehler) throw new Error(jobFehler.message);
   const jobByProjekt = {};
   for (const j of jobs || []) if (!jobByProjekt[j.projekt_id]) jobByProjekt[j.projekt_id] = j;
   let projektIds = Object.keys(jobByProjekt);
   if (nurProjektId) projektIds = projektIds.filter(id => id === nurProjektId);
   if (!projektIds.length) return [];
 
-  const { data: projekte } = await supabase.from('talentone_projekte')
+  const { data: projekte, error: projektFehler } = await supabase.from('talentone_projekte')
     .select('id, projekt, kunde, kunde_id, status, pausiert_seit, werbekosten, re_bezahlt, re2_bezahlt, live_termin, start_phase1, startdatum_abo, kampagnen_reminder_letzter, garantie, garantie_details, phase1_einstellungen, phase2_einstellungen')
     .in('id', projektIds)
     .eq('status', 'live')
     .is('pausiert_seit', null);
+  if (projektFehler) throw new Error(projektFehler.message);
 
   // Meta-Kampagnen je Projekt + Zahlungsproblem-Datum je Werbekonto (für Pausen-Aufschlüsselung).
   const { data: metaKamps } = await supabase.from('talentone_meta_kampagnen')
@@ -224,10 +226,7 @@ export function getCampaignReminderStatus() {
 export function startCampaignReminderScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS = 300 * 1000;
-  const check = async () => {
-    if (!(await sollStarten('kampagnen_meilenstein'))) return;
-    runCampaignReminder().catch(err => console.error('[campaign-reminder]', err.message));
-  };
+  const check = () => starteLauf('kampagnen_meilenstein', () => runCampaignReminder());
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);
   console.log('[campaign-reminder] Scheduler aktiv (täglich 08:00 Berlin).');
 }

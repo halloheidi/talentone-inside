@@ -9,7 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { supabase } from './supabase.js';
-import { sollStarten } from './zeitplan.js';
+import { starteLauf } from './zeitplan.js';
 import { sendFeedbackAnfrage } from './mail.js';
 import { getPublicBaseUrl } from './branding.js';
 
@@ -36,9 +36,10 @@ export function isoWoche(date = new Date()) {
 }
 
 async function fetchCandidates() {
-  const { data: projekte } = await supabase.from('talentone_projekte')
+  const { data: projekte, error: projektFehler } = await supabase.from('talentone_projekte')
     .select('id, kunde_id, start_phase1, live_termin, status')
     .eq('status', 'live');
+  if (projektFehler) throw new Error(projektFehler.message);
   if (!projekte?.length) return [];
 
   // Pro Kunde: das Live-Projekt mit dem frühesten Live-Start (längste Laufzeit),
@@ -56,9 +57,10 @@ async function fetchCandidates() {
   if (!byKunde.size) return [];
 
   const kundeIds = [...byKunde.keys()];
-  const { data: kunden } = await supabase.from('talentone_kunden')
+  const { data: kunden, error: kundenFehler } = await supabase.from('talentone_kunden')
     .select('id, firmenname, ansprechpartner, email, agentur, anrede_form, anrede_titel, nachname, close_lead_id, feedback_mails, feedback_token, feedback_mail_zuletzt_am, feedback_unbeantwortet, archiviert')
     .in('id', kundeIds);
+  if (kundenFehler) throw new Error(kundenFehler.message);
 
   const kandidaten = [];
   for (const k of (kunden || [])) {
@@ -122,10 +124,7 @@ export function getWeeklyFeedbackStatus() {
 export function startWeeklyFeedbackScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS = 250 * 1000;
-  const check = async () => {
-    if (!(await sollStarten('kunden_feedback'))) return;
-    runWeeklyFeedback().catch(err => console.error('[weekly-feedback]', err.message));
-  };
+  const check = () => starteLauf('kunden_feedback', () => runWeeklyFeedback());
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);
   console.log('[weekly-feedback] Scheduler aktiv (freitags 10:00 Berlin).');
 }

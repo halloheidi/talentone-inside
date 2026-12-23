@@ -5,6 +5,7 @@ import { Router } from 'express';
 import { supabase } from '../supabase.js';
 import { buildHeute } from '../heute.js';
 import { berechneLiegenbleiber, runLiegenbleiber } from '../liegenbleiber.js';
+import { ladeZeitplanUebersicht } from '../zeitplan-uebersicht.js';
 import { setTaskComplete } from '../close.js';
 import { SECRET_KEYS, setSecret, clearSecret, secretStatus } from '../settings-secrets.js';
 import { qontoUebersicht, zuordnenManuell, runQontoScan, getQontoFlag, setQontoFlag } from '../qonto.js';
@@ -54,15 +55,16 @@ router.get('/', async (req, res) => {
       data = await buildHeute({ userEmail: email });
       _cache.set(email, { ts: Date.now(), data });
     }
-    const [erledigt_keys, todos, liegenbleiber, duplikate] = await Promise.all([
+    const [erledigt_keys, todos, liegenbleiber, duplikate, zeitplaene] = await Promise.all([
       ladeErledigt(email), ladeTodos(email),
       // Live (nicht im 5-Min-Cache): Pause/neue Runde soll sofort wirken.
       berechneLiegenbleiber().catch(e => { console.warn('[heute] liegenbleiber:', e.message); return []; }),
       ladeKundenDuplikate().catch(e => { console.warn('[heute] duplikate:', e.message); return []; }),
+      ladeZeitplanUebersicht().catch(e => { console.warn('[heute] zeitplaene:', e.message); return { fehler: e.message }; }),
     ]);
     res.json({
       ...data,
-      liegenbleiber, duplikate,
+      liegenbleiber, duplikate, zeitplaene,
       cached: !refresh && !!cached && data === cached?.data,
       cache_alter_sekunden: cached ? Math.round((Date.now() - cached.ts) / 1000) : 0,
       erledigt_keys, todos,

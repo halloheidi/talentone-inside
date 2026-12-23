@@ -2,10 +2,12 @@
 // - Live-Projekte + Projekte mit Bewerbungseingang der letzten 24h
 // - HTML-Tabelle sortiert: neue Bewerbungen zuerst, danach Live-Kunden mit 0
 // - ⚠️ Warnung wenn Live-Projekt seit 2+ Tagen keine Bewerbungen bekommt
-// - Wenn nichts los ist: Mail wird uebersprungen (kein Spam)
+// - Zeile „Zeitpläne: n von m gelaufen" mit den ausgefallenen Läufen
+// - Geht IMMER raus, auch wenn nichts los ist: Fehlt die Mail, stimmt etwas nicht.
 
 import { supabase } from './supabase.js';
-import { sollStarten } from './zeitplan.js';
+import { starteLauf } from './zeitplan.js';
+import { ladeZeitplanUebersicht, renderZeitplanZeile } from './zeitplan-uebersicht.js';
 import { getNotificationRecipients } from './mail.js';
 import { metaMetrikenBatch, garantieStatus } from './meta-metriken.js';
 import { pixelWaechter, pixelOhneBewerbungWaechter } from './meta-tracking.js';
@@ -22,40 +24,47 @@ function escape(s = '') {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// Datenbankfehler nicht als „keine Daten" durchwinken: Der Lauf soll scheitern und auffallen.
+async function daten(abfrage) {
+  const { data, error } = await abfrage;
+  if (error) throw new Error(`Datenbank: ${error.message}`);
+  return data || [];
+}
+
 async function collectRows() {
   const seit24h  = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   const seit48h  = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
 
   // Live-Projekte
-  const { data: liveProjekte = [] } = await supabase.from('talentone_projekte')
-    .select('id, kunde_id, projekt, status, start_phase1, live_seit')
-    .eq('status', 'live');
+  const liveProjekte = await daten(supabase.from('talentone_projekte')
+    .select('id, kunde_id, projekt, status, start_phase1, live_termin')
+    .eq('status', 'live'));
 
   const liveKundeIds = new Set(liveProjekte.map(p => p.kunde_id).filter(Boolean));
 
   // Bewerbungen der letzten 24h -> welche Jobs betrifft es?
-  const { data: neueB = [] } = await supabase.from('talentone_bewerbungen')
+  const neueB = await daten(supabase.from('talentone_bewerbungen')
     .select('id, job_id, quelle, ko_kriterium, created_at')
-    .gte('created_at', seit24h);
+    .gte('created_at', seit24h));
   const jobsMitNeuen = new Set(neueB.map(b => b.job_id));
 
   // Von diesen Jobs die kunde_ids sammeln
   let bewerbungsKundeIds = new Set();
   if (jobsMitNeuen.size) {
-    const { data: jobs = [] } = await supabase.from('talentone_jobs')
-      .select('id, kunde_id').in('id', Array.from(jobsMitNeuen));
+    const jobs = await daten(supabase.from('talentone_jobs')
+      .select('id, kunde_id').in('id', Array.from(jobsMitNeuen)));
     for (const j of jobs) bewerbungsKundeIds.add(j.kunde_id);
   }
 
   const kundeIds = Array.from(new Set([...liveKundeIds, ...bewerbungsKundeIds]));
   if (!kundeIds.length) return { rows: [], neu24hTotal: 0 };
 
-  const { data: kunden = [] } = await supabase.from('talentone_kunden')
-    .select('id, firmenname, agentur').in('id', kundeIds);
+  const kunden = await daten(supabase.from('talentone_kunden')
+    .select('id, firmenname, agentur').in('id', kundeIds));
   const kundeById = Object.fromEntries(kunden.map(k => [k.id, k]));
 
-  const { data: jobs = [] } = await supabase.from('talentone_jobs')
-    .select('id, kunde_id, stelle, bewerbungen_token').in('kunde_id', kundeIds);
+  const jobs = await daten(supabase.from('talentone_jobs')
+    .select('id, kunde_id, stelle, bewerbungen_token').in('kunde_id', kundeIds));
 
   const rows = [];
   let neu24hTotal = 0;
@@ -69,8 +78,8 @@ async function collectRows() {
     const projekt = liveProjekte.find(p => p.kunde_id === kId);
 
     // Zaehlungen
-    const { data: bAll = [] } = await supabase.from('talentone_bewerbungen')
-      .select('id, quelle, ko_kriterium, created_at').in('job_id', jobIds);
+    const bAll = await daten(supabase.from('talentone_bewerbungen')
+      .select('id, job_id, quelle, ko_kriterium, created_at').in('job_id', jobIds));
     const gesamt = bAll.length;
     const neu24h = bAll.filter(b => b.created_at >= seit24h).length;
     const qualifiziert = bAll.filter(b => !b.ko_kriterium).length;
@@ -83,7 +92,7 @@ async function collectRows() {
 
     let tagX = null;
     if (projekt) {
-      const start = projekt.start_phase1 || projekt.live_seit;
+      const start = projekt.start_phase1 || projekt.live_termin;
       if (start) tagX = Math.floor((Date.now() - new Date(start).getTime()) / 86400000);
     }
 
@@ -379,7 +388,7 @@ function renderMetaSektionen({ budgetWarnungen, garantieHinweise, ueberfaelligMe
   return html;
 }
 
-function renderMail({ rows, neu24hTotal, datumLabel, metaWarnungen = { budgetWarnungen: [], garantieHinweise: [], ueberfaelligMeldungen: [], verbindungsWarnungen: { keineVerbindung: [], objektPausiert: [], keineInsights: [] } }, feedbackGruppen = [] }) {
+function renderMail({ rows, neu24hTotal, datumLabel, metaWarnungen = { budgetWarnungen: [], garantieHinweise: [], ueberfaelligMeldungen: [], verbindungsWarnungen: { keineVerbindung: [], objektPausiert: [], keineInsights: [] } }, feedbackGruppen = [], zeitplaene = null }) {
   const anyWarn = rows.some(r => r.warnung);
   const rowsHtml = rows.map(r => `
     <tr style="border-bottom:1px solid #ececea;${r.warnung ? 'background:#fef2f2;' : ''}">
@@ -406,6 +415,7 @@ function renderMail({ rows, neu24hTotal, datumLabel, metaWarnungen = { budgetWar
         <strong>${neu24hTotal}</strong> neue Bewerbung${neu24hTotal === 1 ? '' : 'en'} in den letzten 24 Stunden.
         ${anyWarn ? ' · ⚠️ Live-Projekte ohne Eingang &gt;48h markiert.' : ''}
       </p>
+      ${renderZeitplanZeile(zeitplaene)}
       <table style="width:100%;border-collapse:collapse;font-size:13px;">
         <thead>
           <tr style="background:#fafaf8;border-bottom:2px solid #ececea;">
@@ -458,21 +468,18 @@ export async function runDailyBewerbungsReport() {
     const verbindungN = vw.keineVerbindung.length + vw.objektPausiert.length + vw.keineInsights.length;
     const pixelN = (metaWarnungen.pixelFeuertNicht || []).length;
     const pixelOhneN = (metaWarnungen.pixelOhneBewerbung || []).length;
-    const anyMeta = metaWarnungen.budgetWarnungen.length || metaWarnungen.garantieHinweise.length || metaWarnungen.ueberfaelligMeldungen.length || verbindungN || pixelN || pixelOhneN;
-    if (!rows.length && neu24hTotal === 0 && !anyMeta && !feedbackGruppen.length) {
-      lastResult = { checked: 0, sent: false, reason: 'no_data', duration_ms: Date.now() - t0 };
-      lastRunAt = new Date().toISOString();
-      console.log('[daily-bewerbungs-report] Nichts los — Mail übersprungen.');
-      return lastResult;
-    }
+    let zeitplaene;
+    try { zeitplaene = await ladeZeitplanUebersicht(); } catch (e) { zeitplaene = { fehler: e.message }; }
+    const zeitplanN = zeitplaene.ausgefallen?.length || 0;
     const datumLabel = new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const html = renderMail({ rows, neu24hTotal, datumLabel, metaWarnungen, feedbackGruppen });
+    const html = renderMail({ rows, neu24hTotal, datumLabel, metaWarnungen, feedbackGruppen, zeitplaene });
     const budgetN = metaWarnungen.budgetWarnungen.length, garantieN = metaWarnungen.garantieHinweise.length, ueberN = metaWarnungen.ueberfaelligMeldungen.length;
     const fbEinst = feedbackGruppen.reduce((s, g) => s + (g.counts.eingestellt || 0), 0);
     const subject = `📊 Bewerbungs-Report ${datumLabel}: ${neu24hTotal} neue Bewerbung${neu24hTotal === 1 ? '' : 'en'}`
       + (fbEinst ? ` · ${fbEinst} Einstellung${fbEinst === 1 ? '' : 'en'}🎉` : '')
       + (ueberN ? ` · ${ueberN} überfällig⏰` : '') + (budgetN ? ` · ${budgetN} Budget⚠️` : '') + (garantieN ? ` · ${garantieN} Garantie🛡️` : '')
       + (verbindungN ? ` · ${verbindungN} Meta🔌` : '') + (pixelN ? ` · ${pixelN} Pixel🎯` : '')
+      + (zeitplaene.fehler ? ' · Zeitpläne ungeprüft⚠️' : zeitplanN ? ` · ${zeitplanN} ${zeitplanN === 1 ? 'Zeitplan' : 'Zeitpläne'} ausgefallen⚠️` : '')
       + (pixelOhneN ? ` · ${pixelOhneN} Pixel-Conv🎯` : '');
     const sent = await sendMail({ subject, html });
     lastResult = { checked: rows.length, sent: !!sent, neu24h: neu24hTotal, duration_ms: Date.now() - t0 };
@@ -490,10 +497,7 @@ export function getDailyBewerbungsReportStatus() {
 export function startDailyBewerbungsReportScheduler() {
   const CHECK_MS = 60 * 60 * 1000;
   const INIT_MS  = 260 * 1000;
-  const check = async () => {
-    if (!(await sollStarten('tagesbericht'))) return;
-    runDailyBewerbungsReport().catch(err => console.error('[daily-bewerbungs-report]', err.message));
-  };
+  const check = () => starteLauf('tagesbericht', () => runDailyBewerbungsReport());
   setTimeout(() => { check(); setInterval(check, CHECK_MS); }, INIT_MS);
   console.log('[daily-bewerbungs-report] Scheduler aktiv (täglich 07:00 Berlin).');
 }
